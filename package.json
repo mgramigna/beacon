@@ -1,0 +1,55 @@
+{
+  "name": "beacon",
+  "private": true,
+  "workspaces": {
+    "packages": [
+      "packages/*"
+    ],
+    "catalog": {
+      "@effect/platform-bun": "4.0.0-rc.112",
+      "@effect/platform-node": "4.0.0-rc.112",
+      "@effect/tsgo": "0.24.2",
+      "@effect/vitest": "4.0.0-rc.112",
+      "@types/node": "24.13.2",
+      "effect": "4.0.0-rc.112",
+      "typescript": "7.0.2",
+      "vitest": "4.1.0"
+    }
+  },
+  "scripts": {
+    "dev": "bun run --filter='*' --parallel --if-present dev",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "lint-staged": "lint-staged",
+    "prepare": "husky && effect-tsgo patch",
+    "test": "vitest run",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "husky": "9.1.7",
+    "lint-staged": "16.4.0",
+    "oxfmt": "0.57.0",
+    "oxlint": "1.62.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "lint-staged": {
+    "*.{json,css,md}": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.{js,jsx,ts,tsx}": [
+      "oxfmt --no-error-on-unmatched-pattern",
+      "oxlint --fix --no-error-on-unmatched-pattern"
+    ]
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "bun@1.4.2"
+}
