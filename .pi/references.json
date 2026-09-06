@@ -1,0 +1,9 @@
+{
+  "references": [
+    {
+      "name": "effect-rc",
+      "url": "https://github.com/Effect-TS/effect",
+      "description": "For writing full-stack typescript with Effect.ts"
+    }
+  ]
+}
