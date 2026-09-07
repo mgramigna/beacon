@@ -867,3 +867,254 @@ it.effect("forces Fetch transport manual redirects through the same real-service
     }),
   ),
 );
+
+// Conditional revalidation against exact cached representations.
+const lm = "Sun, 06 Sep 2026 23:07:05 GMT";
+const conditional304 = new Response(null, { status: 304, headers: { "last-modified": lm } });
+
+it.effect("revalidates a cached page with If-Modified-Since and accepts a matching 304", () => {
+  const seen: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const first = yield* source.predictions("green_b_inbound", 10000);
+    expect(first.coverage).toBe("complete");
+    expect(seen).toEqual([undefined]);
+    const second = yield* source.predictions("green_b_inbound", 10000);
+    expect(second.coverage).toBe("complete");
+    expect(second.diagnostics).toEqual([]);
+    expect(second.metadata[0]?.status).toBe(304);
+    // The conditional request carried exactly the cached validator.
+    expect(seen).toEqual([undefined, lm]);
+    // The facts come from the exact cached representation.
+    expect(second.facts[0]?.source).toEqual(first.facts[0]?.source);
+    // A third lookup revalidates again: no automatic validation renewal from
+    // Last-Modified alone, only through the conditional traversal.
+    const third = yield* source.predictions("green_b_inbound", 10000);
+    expect(third.coverage).toBe("complete");
+    expect(third.metadata[0]?.status).toBe(304);
+    expect(seen).toEqual([undefined, lm, lm]);
+  }).pipe(
+    Effect.provide(
+      fixture((request) => {
+        const since = request.headers["if-modified-since"];
+        seen.push(since);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            since === lm
+              ? conditional304
+              : new Response(JSON.stringify(page([record()])), {
+                  status: 200,
+                  headers: { "last-modified": lm },
+                }),
+          ),
+        );
+      }),
+    ),
+  );
+});
+
+it.effect("does not condition requests on an unusable Last-Modified validator", () => {
+  const seen: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const first = yield* source.predictions("green_b_inbound", 10000);
+    expect(first.coverage).toBe("complete");
+    const second = yield* source.predictions("green_b_inbound", 10000);
+    expect(second.coverage).toBe("complete");
+    // A non-IMF-fixdate value is never a usable validator, so no cached
+    // representation exists and no request is ever conditional.
+    expect(seen).toEqual([undefined, undefined]);
+  }).pipe(
+    Effect.provide(
+      fixture((request) => {
+        seen.push(request.headers["if-modified-since"]);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(page([record()])), {
+              status: 200,
+              headers: { "last-modified": "yesterday-ish" },
+            }),
+          ),
+        );
+      }),
+    ),
+  );
+});
+
+it.effect("a 304 for a different representation context is not successful validation", () => {
+  const seen: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    yield* source.timetable("green_b_inbound", MbtaSource.ServiceDay.make("2026-09-06"), 10000);
+    // A different explicit service day is a different request identity: the
+    // cached representation must not be re-served for it.
+    const other = yield* source.timetable(
+      "green_b_inbound",
+      MbtaSource.ServiceDay.make("2026-09-07"),
+      10000,
+    );
+    expect(seen).toEqual([undefined, undefined]);
+    expect(other.coverage).toBe("failed");
+    expect(other.diagnostics.at(-1)?.code).toBe("http");
+    expect(other.diagnostics.at(-1)?.status).toBe(304);
+  }).pipe(
+    Effect.provide(
+      fixture((request) => {
+        seen.push(request.headers["if-modified-since"]);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response(null, { status: 304 })),
+        );
+      }),
+    ),
+  );
+});
+
+it.effect("reconstructs an omitted-next terminal page from the cached representation", () => {
+  const seen: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const first = yield* source.predictions("green_b_inbound", 10000);
+    expect(first.coverage).toBe("complete");
+    expect(first.facts).toHaveLength(1);
+    const second = yield* source.predictions("green_b_inbound", 10000);
+    // The 304 page's cached pagination chain is revalidated end to end,
+    // including the observed omitted-next terminal metadata.
+    expect(second.coverage).toBe("complete");
+    expect(second.diagnostics).toEqual([]);
+    expect(second.facts).toHaveLength(1);
+    expect(second.metadata[0]?.status).toBe(304);
+    expect(seen).toEqual([undefined, lm]);
+  }).pipe(
+    Effect.provide(
+      fixture((request) => {
+        seen.push(request.headers["if-modified-since"]);
+        const conditional = request.headers["if-modified-since"] === lm;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            conditional
+              ? conditional304
+              : new Response(
+                  JSON.stringify({
+                    data: [record()],
+                    links: { first: observedTerminalUrl, last: observedTerminalUrl },
+                  }),
+                  { status: 200, headers: { "last-modified": lm } },
+                ),
+          ),
+        );
+      }),
+    ),
+  );
+});
+
+it.effect("follows a mixed 200/304 chain instead of assuming the cached page count", () => {
+  const seen: Array<string | undefined> = [];
+  let calls = 0;
+  const freshLm = "Sun, 06 Sep 2026 23:37:05 GMT";
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const first = yield* source.predictions("green_b_inbound", 10000);
+    expect(first.coverage).toBe("complete");
+    expect(first.facts).toHaveLength(2);
+    const second = yield* source.predictions("green_b_inbound", 10000);
+    // Page 1 revalidated from cache; page 2 changed and came back as a fresh
+    // 200 with its own validator. The chain still completed as one traversal.
+    expect(second.coverage).toBe("complete");
+    expect(second.metadata.map((m) => m.status)).toEqual([304, 200]);
+    expect(second.facts).toHaveLength(2);
+    expect(seen).toEqual([undefined, undefined, lm, lm]);
+    const third = yield* source.predictions("green_b_inbound", 10000);
+    // Both pages now revalidate against their own cached validators.
+    expect(third.coverage).toBe("complete");
+    expect(third.metadata.map((m) => m.status)).toEqual([304, 304]);
+    expect(seen).toEqual([undefined, undefined, lm, lm, lm, freshLm]);
+  }).pipe(
+    Effect.provide(
+      fixture((request, url) => {
+        seen.push(request.headers["if-modified-since"]);
+        calls++;
+        // Only the second traversal's second page changed; from then on it
+        // carries its own fresh validator while page 1 stays revalidatable on lm.
+        const lastModified = calls === 4 || calls === 6 ? freshLm : lm;
+        const conditional = request.headers["if-modified-since"] === lastModified;
+        const body =
+          calls === 1
+            ? page([record()], nextUrl(url))
+            : calls === 2
+              ? page([record()])
+              : calls === 3
+                ? page([record()], nextUrl(url))
+                : // The changed second page: same chain position, fresh content.
+                  page([record({ departure_time: "2026-09-07T00:09:00-04:00" })]);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            conditional
+              ? new Response(null, { status: 304, headers: { "last-modified": lastModified } })
+              : new Response(JSON.stringify(body), {
+                  status: 200,
+                  headers: { "last-modified": lastModified },
+                }),
+          ),
+        );
+      }),
+    ),
+  );
+});
+
+it.effect("a later-page failure discards staged representations from the same traversal", () => {
+  const seen: Array<string | undefined> = [];
+  let calls = 0;
+  const changedLm = "Sun, 06 Sep 2026 23:37:05 GMT";
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const first = yield* source.predictions("green_b_inbound", 10000);
+    expect(first.coverage).toBe("complete");
+    const second = yield* source.predictions("green_b_inbound", 10000);
+    // Page 1 changed (staged) but page 2 failed: incomplete, nothing renewed.
+    expect(second.coverage).toBe("incomplete");
+    expect(second.metadata.map((m) => m.status)).toEqual([200, 503]);
+    const third = yield* source.predictions("green_b_inbound", 10000);
+    // The staged page-1 representation was never committed: both pages still
+    // revalidate against the original validator.
+    expect(third.coverage).toBe("complete");
+    expect(third.metadata.map((m) => m.status)).toEqual([304, 304]);
+    expect(seen).toEqual([undefined, undefined, lm, lm, lm, lm]);
+    expect(seen).not.toContain(changedLm);
+  }).pipe(
+    Effect.provide(
+      fixture((request, url) => {
+        seen.push(request.headers["if-modified-since"]);
+        calls++;
+        const failed = calls === 4;
+        const changed = calls === 3;
+        const lastModified = changed ? changedLm : lm;
+        const conditional = request.headers["if-modified-since"] === lastModified;
+        const body =
+          calls === 1
+            ? page([record()], nextUrl(url))
+            : calls === 3
+              ? page([record({ departure_time: "2026-09-07T00:09:00-04:00" })], nextUrl(url))
+              : page([record()]);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            failed
+              ? new Response(JSON.stringify({ errors: [{ code: "unavailable" }] }), {
+                  status: 503,
+                })
+              : conditional
+                ? new Response(null, { status: 304, headers: { "last-modified": lastModified } })
+                : new Response(JSON.stringify(body), {
+                    status: 200,
+                    headers: { "last-modified": lastModified },
+                  }),
+          ),
+        );
+      }),
+    ),
+  );
+});

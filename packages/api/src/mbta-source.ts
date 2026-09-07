@@ -142,7 +142,13 @@ export interface Observer {
   }) => void;
 }
 export interface Interface {
-  /** Absolute Unix milliseconds; one deadline covers the entire lookup. */
+  /** Absolute Unix milliseconds; one deadline covers the entire lookup.
+   * Pages revalidate conditionally against exact cached representations from
+   * earlier complete traversals in this instance: If-Modified-Since is sent
+   * only with an exactly matching cached page body (canonical request URL and
+   * pinned API version) and a usable Last-Modified validator; a 304 is accepted
+   * only with that cached body and its reconstructed, validated chain. Cached
+   * or revalidated data says nothing about vehicle-observation freshness. */
   readonly predictions: (
     service: FixedService,
     deadline: number,
@@ -157,7 +163,21 @@ export interface Interface {
 }
 export class Service extends Context.Service<Service, Interface>()("beacon/MbtaSource") {}
 const origin = "https://api-v3.mbta.com";
+const apiVersion = "2021-01-09";
 const maxBytes = 1024 * 1024;
+/** Only an IMF-fixdate Last-Modified value is a usable revalidation validator. */
+const usableValidator =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+/** One cacheable page representation: the exact response body plus its
+ * Last-Modified validator. A cached body is re-served only for an exactly
+ * matching conditional request (canonical request URL plus pinned API version).
+ * Revalidation is cache machinery, not evidence: neither a 304, a validation
+ * instant nor Last-Modified establishes vehicle-observation freshness. */
+interface CachedPage {
+  readonly version: string;
+  readonly body: string;
+  readonly lastModified: string;
+}
 const semanticValues: Readonly<Record<string, ReadonlyArray<string | number | boolean>>> = {
   schedule_relationship: ["CANCELLED", "SKIPPED", "NO_DATA", "ADDED", "UNSCHEDULED"],
   update_type: ["MID_TRIP", "AT_TERMINAL", "REVERSE_TRIP"],
@@ -177,6 +197,9 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+    /** Instance-local page representation cache, keyed by canonical request URL
+     * (endpoint, filters, explicit service day and pagination parameters). */
+    const pageCache = new Map<string, CachedPage>();
     const secret = yield* Config.redacted("MBTA_API_KEY").pipe(
       Effect.mapError(() => new ConfigurationError()),
     );
@@ -233,6 +256,109 @@ export const layer = Layer.effect(
       if (day !== undefined) initial.searchParams.set("filter[date]", day);
       else initial.searchParams.set("filter[revenue]", "REVENUE,NON_REVENUE");
       const visited = new Set<string>();
+      /** Representation updates observed during this traversal. They join the
+       * shared cache only after the whole chain validated, so a later-page
+       * failure never leaves a partially revalidated cache behind. */
+      const staged = new Map<string, CachedPage>();
+      /** Fetch one page, or conditionally revalidate it against the exact cached
+       * representation for this request identity. A 304 is accepted only with
+       * that cached body; the pagination chain is then validated from the
+       * reconstructed envelope exactly as for a fresh page. A missing-body 304
+       * is never successful validation. */
+      const revalidatePage = (url: URL, page: number) =>
+        Effect.scopedWith((bodyScope) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const problem = (code: typeof ProblemCode.Type) => new Problem({ code, page });
+              const cached = pageCache.get(url.href);
+              const conditional =
+                cached !== undefined &&
+                cached.version === apiVersion &&
+                usableValidator.test(cached.lastModified);
+              const request = HttpClientRequest.get(url.href).pipe(
+                HttpClientRequest.setHeader("x-api-key", key),
+                HttpClientRequest.setHeader("MBTA-Version", apiVersion),
+                HttpClientRequest.acceptJson,
+              );
+              const response = yield* client
+                .execute(
+                  conditional
+                    ? HttpClientRequest.setHeader(request, "if-modified-since", cached.lastModified)
+                    : request,
+                )
+                .pipe(Effect.mapError(() => problem("transport")));
+              const headers: Record<string, string> = {};
+              for (const name of [
+                "last-modified",
+                "retry-after",
+                "x-ratelimit-limit",
+                "x-ratelimit-remaining",
+                "x-ratelimit-reset",
+              ]) {
+                const value = response.headers[name];
+                // Header values are untrusted, and may reflect credentials.
+                if (value !== undefined)
+                  headers[name] = value
+                    .split(key)
+                    .join("[REDACTED]")
+                    .replace(/[\r\n]/g, "")
+                    .slice(0, 256);
+              }
+              metadata.push({ page, status: response.status, headers });
+              if (response.status >= 300 && response.status < 400 && response.status !== 304)
+                return yield* problem("redirect");
+              if (response.status === 304) {
+                if (!conditional) return yield* new Problem({ code: "http", page, status: 304 });
+                const json = yield* Effect.try({
+                  try: (): unknown => JSON.parse(cached.body),
+                  catch: () => problem("envelope"),
+                });
+                return {
+                  envelope: yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
+                    Effect.mapError(() => problem("envelope")),
+                  ),
+                  representation: undefined,
+                } as const;
+              }
+              if (response.status !== 200)
+                return yield* new Problem({ code: "http", page, status: response.status });
+              let bytes = 0;
+              let body = "";
+              const decoder = new TextDecoder("utf-8", { fatal: true });
+              // Keep reader cleanup outside the request scope: abort must precede
+              // reader.cancel(), which may itself wait for transport abort.
+              const pull = yield* Stream.toPull(response.stream).pipe(Scope.provide(bodyScope));
+              yield* Stream.fromPull(Effect.succeed(pull)).pipe(
+                Stream.mapError(() => problem("transport")),
+                Stream.runForEach((chunk) =>
+                  Effect.gen(function* () {
+                    bytes += chunk.byteLength;
+                    if (bytes > maxBytes) return yield* problem("byte_limit");
+                    body += yield* Effect.try({
+                      try: () => decoder.decode(chunk, { stream: true }),
+                      catch: () => problem("envelope"),
+                    });
+                  }),
+                ),
+              );
+              const json = yield* Effect.try({
+                try: (): unknown => JSON.parse(body + decoder.decode()),
+                catch: () => problem("envelope"),
+              });
+              const envelope = yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
+                Effect.mapError(() => problem("envelope")),
+              );
+              const lastModified = response.headers["last-modified"];
+              return {
+                envelope,
+                representation:
+                  lastModified !== undefined && usableValidator.test(lastModified)
+                    ? { version: apiVersion, body, lastModified }
+                    : undefined,
+              } as const;
+            }),
+          ),
+        );
       const traversal = Effect.gen(function* () {
         let url = initial;
         for (let page = 1; page <= 2; page++) {
@@ -241,69 +367,8 @@ export const layer = Layer.effect(
           url.searchParams.sort();
           if (visited.has(url.href)) return yield* problem("pagination");
           visited.add(url.href);
-          const envelope = yield* Effect.scopedWith((bodyScope) =>
-            Effect.scoped(
-              Effect.gen(function* () {
-                const response = yield* client
-                  .execute(
-                    HttpClientRequest.get(url.href).pipe(
-                      HttpClientRequest.setHeader("x-api-key", key),
-                      HttpClientRequest.setHeader("MBTA-Version", "2021-01-09"),
-                      HttpClientRequest.acceptJson,
-                    ),
-                  )
-                  .pipe(Effect.mapError(() => problem("transport")));
-                const headers: Record<string, string> = {};
-                for (const name of [
-                  "last-modified",
-                  "retry-after",
-                  "x-ratelimit-limit",
-                  "x-ratelimit-remaining",
-                  "x-ratelimit-reset",
-                ]) {
-                  const value = response.headers[name];
-                  // Header values are untrusted, and may reflect credentials.
-                  if (value !== undefined)
-                    headers[name] = value
-                      .split(key)
-                      .join("[REDACTED]")
-                      .replace(/[\r\n]/g, "")
-                      .slice(0, 256);
-                }
-                metadata.push({ page, status: response.status, headers });
-                if (response.status >= 300 && response.status < 400 && response.status !== 304)
-                  return yield* problem("redirect");
-                if (response.status !== 200)
-                  return yield* new Problem({ code: "http", page, status: response.status });
-                let bytes = 0;
-                let body = "";
-                const decoder = new TextDecoder("utf-8", { fatal: true });
-                // Keep reader cleanup outside the request scope: abort must precede
-                // reader.cancel(), which may itself wait for transport abort.
-                const pull = yield* Stream.toPull(response.stream).pipe(Scope.provide(bodyScope));
-                yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-                  Stream.mapError(() => problem("transport")),
-                  Stream.runForEach((chunk) =>
-                    Effect.gen(function* () {
-                      bytes += chunk.byteLength;
-                      if (bytes > maxBytes) return yield* problem("byte_limit");
-                      body += yield* Effect.try({
-                        try: () => decoder.decode(chunk, { stream: true }),
-                        catch: () => problem("envelope"),
-                      });
-                    }),
-                  ),
-                );
-                const json = yield* Effect.try({
-                  try: (): unknown => JSON.parse(body + decoder.decode()),
-                  catch: () => problem("envelope"),
-                });
-                return yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
-                  Effect.mapError(() => problem("envelope")),
-                );
-              }),
-            ),
-          );
+          const { envelope, representation } = yield* revalidatePage(url, page);
+          if (representation !== undefined) staged.set(url.href, representation);
           sourceRecords += envelope.data.length;
           if (envelope.data.length > 500) return yield* problem("record_limit");
           for (const [index, raw] of envelope.data.entries()) {
@@ -434,7 +499,7 @@ export const layer = Layer.effect(
         }
         return result("incomplete");
       });
-      return yield* traversal.pipe(
+      const outcome = yield* traversal.pipe(
         Effect.timeoutOrElse({
           duration: remaining,
           orElse: () => Effect.fail(new Problem({ code: "timeout", page: pages + 1 })),
@@ -444,6 +509,13 @@ export const layer = Layer.effect(
         // Disable transport spans: HttpClient failures otherwise carry secret-bearing requests.
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       );
+      // Representations from this traversal join the shared cache only after the
+      // whole chain validated; an incomplete or failed traversal never leaves a
+      // partially revalidated cache behind, and pages revalidated with a 304 keep
+      // their existing cached representation untouched.
+      if (outcome.coverage === "complete")
+        for (const [href, entry] of staged) pageCache.set(href, entry);
+      return outcome;
     });
     return Service.of({
       predictions: Effect.fn("MbtaSource.predictions")((service, deadline, observer) =>

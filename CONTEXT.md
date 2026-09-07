@@ -30,6 +30,9 @@ The source kind (predictions or timetable) and fixed service being queried, plus
 **Retrieval completeness**:
 Whether all response pages for a lookup scope were successfully retrieved within its bounds. Complete retrieval does not mean every returned record has a resolved event identity.
 
+**Revalidation**:
+A conditional HTTP check (If-Modified-Since against an exact cached page representation, answered by 304) that may renew a cached source generation's validation instant only after the full page chain is reconstructed and validated. Revalidation is cache machinery, not transit evidence: neither a 304, a validation instant, nor Last-Modified establishes vehicle-observation freshness or proves a prediction is current.
+
 **Unresolved event identity**:
 A source record whose full event identity cannot be established from available evidence. The record remains evidence; missing identity parts must not be guessed.
 
