@@ -79,8 +79,9 @@ const headers = { authorization: `Bearer ${key}` };
 for (const [name, instant, offset] of [
   ["winter", winter, -18000],
   ["summer", summer, -14400],
+  ["DST transition", 1899356398, -14400], // 2030-03-10T06:59:58Z
 ] as const) {
-  it.effect(`reads ${name} Boston time after acquisition, with integer seconds`, () =>
+  it.effect(`reads ${name} Boston time after preparation, with integer seconds`, () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(instant * 1000 + 987);
       const api = yield* client;
@@ -92,6 +93,48 @@ for (const [name, instant, offset] of [
       expect(body.services).toEqual(allUnavailable);
     }).pipe(Effect.provide(NormalizedOutcomesFixture.testLayer(allUnavailable, 5000))),
   );
+}
+
+// Synthetic seam scenarios, not an implementation or proof of MBTA transit policy.
+for (const boundary of ["departure", "eligibility"] as const) {
+  it.effect(`selects at the final instant after crossing ${boundary} during preparation`, () => {
+    const candidate: Departure = {
+      source: "predicted",
+      departureAt: winter + (boundary === "departure" ? 2 : 60),
+      validatedAt: winter - (boundary === "eligibility" ? 118 : 0),
+      validUntil: winter + (boundary === "eligibility" ? 2 : 120),
+      flags: [],
+    };
+    const selectedAt: number[] = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime((winter - 5) * 1000);
+      const api = yield* client;
+      const before = yield* api.snapshot.get();
+      expect(before.clock.referenceAt).toBe(winter);
+      expect(before.services.green_b_inbound.departures).toEqual([candidate]);
+      const body = yield* api.snapshot.get();
+      expect(body.clock.referenceAt).toBe(winter + 5);
+      expect(selectedAt).toEqual([before.clock.referenceAt, body.clock.referenceAt]);
+      expect(body.services).toEqual({ ...allUnavailable, green_b_inbound: empty });
+      expect(yield* (yield* NormalizedOutcomesFixture.TestService).calls()).toBe(2);
+    }).pipe(
+      Effect.provide(
+        NormalizedOutcomesFixture.testLayer((referenceAt) => {
+          selectedAt.push(referenceAt);
+          const eligible =
+            boundary === "departure"
+              ? candidate.departureAt >= referenceAt
+              : candidate.validUntil > referenceAt;
+          return {
+            ...allUnavailable,
+            green_b_inbound: eligible
+              ? { state: "available", reasons: [], departures: [candidate] }
+              : empty,
+          };
+        }, 5000),
+      ),
+    );
+  });
 }
 
 it.effect("preserves normalized mixed outcomes, provenance, flags and original deadlines", () =>
@@ -336,7 +379,7 @@ it.effect("overfull normalized outcomes cannot become successful snapshots", () 
 // The installed rc.112 HttpApiTest does not run pre-response handlers; verify no-store in the Web adapter.
 it("Web adapter smoke consumes its response before disposal", async () => {
   const outcomes = Layer.succeed(NormalizedOutcomes.Service, {
-    acquire: () => Effect.succeed(allUnavailable),
+    prepare: () => Effect.succeed({ select: () => allUnavailable }),
   });
   const web = makeWebHandler(outcomes, auth);
   try {

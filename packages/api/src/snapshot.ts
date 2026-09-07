@@ -17,13 +17,16 @@ export const layer = Layer.effect(
     );
     return Service.of({
       get: Effect.fn("SnapshotApplication.get")(function* () {
-        const services = yield* outcomes.acquire();
+        const prepared = yield* outcomes.prepare();
         const now = yield* DateTime.now;
+        const referenceAt = Math.floor(DateTime.toEpochMillis(now) / 1000);
+        // Selection is synchronous and pure: no upstream work or second clock after capture.
+        const services = prepared.select(referenceAt);
         const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(
           {
             version: 1,
             clock: {
-              referenceAt: Math.floor(DateTime.toEpochMillis(now) / 1000),
+              referenceAt,
               utcOffsetSeconds: DateTime.zonedOffset(DateTime.setZone(now, zone)) / 1000,
             },
             services,

@@ -1,9 +1,15 @@
 import { Context, Effect } from "effect";
 import { ServiceOutcomes, SnapshotUnavailable } from "./schema.ts";
 
-/** Adapters supply already-normalized outcomes; selection and fallback are not implemented here. */
+/** A coherent request-local view, captured after all upstream preparation completes. */
+export interface Prepared {
+  /** Pure selection at the supplied integer Unix second: no clock reads, I/O or state mutation. */
+  readonly select: (referenceAt: number) => ServiceOutcomes;
+}
+
+/** Preparation owns upstream work; the application owns the final reference instant. */
 export interface Interface {
-  readonly acquire: () => Effect.Effect<ServiceOutcomes, SnapshotUnavailable>;
+  readonly prepare: () => Effect.Effect<Prepared, SnapshotUnavailable>;
 }
 
 export class Service extends Context.Service<Service, Interface>()("beacon/NormalizedOutcomes") {}

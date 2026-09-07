@@ -11,15 +11,18 @@ export class TestService extends Context.Service<TestService, Interface>()(
   "test/NormalizedOutcomes",
 ) {}
 
-export const testLayer = (outcomes: ServiceOutcomes, advance = 0) =>
+export const testLayer = (
+  outcomes: ServiceOutcomes | NormalizedOutcomes.Prepared["select"],
+  advance = 0,
+) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const calls = yield* Ref.make(0);
       const service = TestService.of({
-        acquire: Effect.fn("NormalizedOutcomes.Test.acquire")(function* () {
+        prepare: Effect.fn("NormalizedOutcomes.Test.prepare")(function* () {
           yield* Ref.update(calls, (n) => n + 1);
           yield* TestClock.adjust(advance);
-          return outcomes;
+          return { select: typeof outcomes === "function" ? outcomes : () => outcomes };
         }),
         calls: Effect.fn("NormalizedOutcomes.Test.calls")(function* () {
           return yield* Ref.get(calls);
