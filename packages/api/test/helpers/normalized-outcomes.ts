@@ -22,7 +22,10 @@ export const testLayer = (
         prepare: Effect.fn("NormalizedOutcomes.Test.prepare")(function* () {
           yield* Ref.update(calls, (n) => n + 1);
           yield* TestClock.adjust(advance);
-          return { select: typeof outcomes === "function" ? outcomes : () => outcomes };
+          return {
+            select: typeof outcomes === "function" ? outcomes : () => outcomes,
+            commit: Effect.fn("NormalizedOutcomes.Test.commit")(() => Effect.void),
+          };
         }),
         calls: Effect.fn("NormalizedOutcomes.Test.calls")(function* () {
           return yield* Ref.get(calls);
