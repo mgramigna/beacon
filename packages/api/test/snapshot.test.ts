@@ -379,7 +379,7 @@ it.effect("overfull normalized outcomes cannot become successful snapshots", () 
 // The installed rc.112 HttpApiTest does not run pre-response handlers; verify no-store in the Web adapter.
 it("Web adapter smoke consumes its response before disposal", async () => {
   const outcomes = Layer.succeed(NormalizedOutcomes.Service, {
-    prepare: () => Effect.succeed({ select: () => allUnavailable }),
+    prepare: () => Effect.succeed({ select: () => allUnavailable, commit: () => Effect.void }),
   });
   const web = makeWebHandler(outcomes, auth);
   try {

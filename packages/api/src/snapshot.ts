@@ -22,6 +22,10 @@ export const layer = Layer.effect(
         const referenceAt = Math.floor(DateTime.toEpochMillis(now) / 1000);
         // Selection is synchronous and pure: no upstream work or second clock after capture.
         const services = prepared.select(referenceAt);
+        // Retention evidence (reinstatements, identified exclusions, past-departure
+        // protection, supported-date cleanup) applies after the pure selection, using
+        // that selection's final reference instant.
+        yield* prepared.commit();
         const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(
           {
             version: 1,

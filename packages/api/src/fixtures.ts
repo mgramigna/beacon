@@ -23,6 +23,7 @@ export const layer = Layer.succeed(NormalizedOutcomes.Service, {
         green_b_outbound: { state: "empty", reasons: [], departures: [] },
         "65_inbound": { state: "unavailable", reasons: ["realtime_unavailable"], departures: [] },
       }),
+      commit: Effect.fn("OfflineFixtures.commit")(() => Effect.void),
     }),
   ),
 });
