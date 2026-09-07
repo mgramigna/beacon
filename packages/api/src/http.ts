@@ -7,6 +7,7 @@ import {
   HttpApiSchema,
 } from "effect/unstable/httpapi";
 import { DeviceAuth } from "./auth.ts";
+import { RequestAllowance } from "./protection.ts";
 import { Snapshot, SnapshotUnavailable } from "./schema.ts";
 import { SnapshotApplication } from "./snapshot.ts";
 
@@ -14,7 +15,7 @@ export const SnapshotApi = HttpApi.make("beacon").add(
   HttpApiGroup.make("snapshot").add(
     HttpApiEndpoint.get("get", "/v1/snapshot", {
       success: Snapshot,
-      error: SnapshotUnavailable.pipe(HttpApiSchema.status(500)),
+      error: [SnapshotUnavailable.pipe(HttpApiSchema.status(500)), RequestAllowance.response],
     }).middleware(DeviceAuth.Service),
   ),
 );
