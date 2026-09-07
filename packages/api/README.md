@@ -1,49 +1,93 @@
 # Snapshot API
 
-Authenticated Effect v4 `GET /v1/snapshot`, with an internal source-backed **scheduled-only** composition (#14) alongside the offline normalized fixture seam. This is **not a finished live transit system or production deployment**. Tests and default development remain offline. An explicit [experimental local scheduled smoke runner](./scheduled-smoke.md) is available via root `bun run smoke:scheduled`; it is not finished live mode.
+Authenticated Effect v4 `GET /v1/snapshot`, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
 
 ## Local development (Node 24)
 
 Install with `bun install`. Create `packages/api/.env` with restrictive permissions (`umask 077` before creating it):
 
 ```dotenv
-DEVICE_KEY=<your independently generated nonproduction 64-hex-character key>
+# Required in every mode: 64 hexadecimal characters (256 bits), nonproduction.
+DEVICE_KEY=<your independently generated nonproduction key>
+
+# Required only for BEACON_MODE=live. Absent in fixture/engine modes.
+MBTA_API_KEY=<your MBTA developer key>
+
+# Optional: 0-65535, default 3000; 0 selects an ephemeral port (printed at startup).
 PORT=3000
+
+# Optional: fixture (default) | engine | live. See "Mode selection".
+# BEACON_MODE=live
 ```
 
-Generate your own key with a cryptographically secure generator (for example `openssl rand -hex 32`); do not use test keys. `.env` files are ignored by Git; never commit or share them. Examples above are placeholders, not accepted credentials.
+Generate keys with a cryptographically secure generator (for example `openssl rand -hex 32`); values above are placeholders, not accepted credentials. `.env` files are ignored by Git; never commit, share, or log them.
 
-From the root, `bun run dev` includes the API watcher. For API only, run `bun run --filter @beacon/api dev`. From `packages/api`, `bun run start` starts without watch. The exact watcher invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`.
+### Commands
 
-The listener binds only `127.0.0.1`. `PORT` is a validated integer from 0 through 65535 (default 3000); 0 selects an ephemeral port, printed at startup. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application.
+| Command (root or `bun run --filter @beacon/api …`) | Mode                    | Needs `MBTA_API_KEY` |
+| -------------------------------------------------- | ----------------------- | -------------------- |
+| `dev`                                              | fixture (watch)         | no                   |
+| `dev:engine`                                       | engine scenario (watch) | no                   |
+| `dev:live`                                         | live (watch)            | **yes**              |
+| `start` / `start:live`                             | same without watch      | no / **yes**         |
 
-With the same key loaded into your shell locally, request:
+`bun run dev` at the root runs every workspace watcher. The exact listener invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application; repeated start/stop must not leak handles.
+
+The listener binds only `127.0.0.1`. A local HTTP listener is **not production HTTPS and is not safe credential transport over an untrusted network**; never expose or forward it publicly. Missing/invalid configuration fails startup closed with a nonzero exit.
+
+### Mode selection
+
+- **fixture (default)** — the real transit pipeline over a deterministic, clock-relative synthetic MBTA transport: full-day timetable pages per Boston D−1/D/D+1 with conditional `If-Modified-Since`/304 revalidation, and V3-shaped predictions that carry no service-day proof, exactly like the pinned live serializer. Needs no MBTA key, performs no external MBTA requests, and ignores any configured `MBTA_API_KEY`.
+- **engine** — the same fixture transport plus a clearly labeled **synthetic dated-evidence provider** (trip identifiers embed a date). This demonstrates prediction precedence/uncertainty rules whose event identity the current public V3 facts cannot establish. It is a synthetic proof input, **never** a claim about live V3 payloads.
+- **live** — the version-pinned MBTA V3 adapter with `MBTA_API_KEY` (and `DEVICE_KEY`) read through Effect `Config`. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
+
+The startup log names the mode; credentials are never printed.
+
+### Requesting a snapshot
+
+With the same key loaded into your shell locally:
 
 ```sh
-curl --header "Authorization: Bearer ${DEVICE_KEY}" http://127.0.0.1:3000/v1/snapshot
+curl --fail-with-body --header "Authorization: Bearer ${DEVICE_KEY:?set DEVICE_KEY securely first}" \
+  http://127.0.0.1:3000/v1/snapshot
 ```
 
-Avoid shell tracing and verbose curl output, which can expose authorization headers. A 401 means the bearer key is absent or wrong. Excess authenticated polling is rejected with **429** and a `Retry-After` header before any transit work: each application instance allows four concurrent-allowance requests, refilled by one request every 15 seconds. Wait out the reported interval; invalid credentials stay 401 and never consume allowance or touch cached data. Missing/invalid server keys and invalid ports fail startup. Local HTTP is **not production HTTPS or safe credential transport over untrusted networks**; do not expose or forward this listener publicly.
+Avoid shell tracing and verbose curl output, which can expose authorization headers.
 
-The default development listener explicitly reports offline fixture mode. Fixtures are clock-relative normalized outcomes, not a transit-policy engine or source-backed integration. In this mode, `MBTA_API_KEY` is ignored, even when configured; no MBTA requests or key validation occur. Real upstream access requires the separate opt-in scheduled smoke command linked above. Finished live mode and refresh integration remain deferred.
+## Troubleshooting
+
+- **401** — the bearer key is absent, malformed, or wrong. Keys are exactly 64 hexadecimal characters. Invalid credentials never reach cached data or the MBTA; check that the server's `.env` and your shell agree, then restart the listener.
+- **Local 429** — the instance-local allowance (capacity four, refilled by one request every 15 seconds) rejected excess authenticated polling **before** any transit work. The `Retry-After` header reports the wait. This is protection, not upstream state.
+- **MBTA cooldown** — with `BEACON_MODE=live`, upstream 401/403 pauses MBTA authentication for five minutes and 429 pauses all MBTA requests until the usable `Retry-After`/reset (60 seconds fallback); ordinary failures cool down their lookup scope for 30 seconds. The snapshot still answers 200 with `realtime_unavailable`/`lookup_failed` degradation instead of forwarding the upstream status.
+- **Scheduled/degraded results** — departures with `"source": "scheduled"` and `scheduled` in `reasons` come from timetables, not live tracking; `realtime_unavailable` plus `invalid_records` report that predictions existed but could not be used (today: no proven service day, see below). Stale-but-eligible cached data after a failed refresh is flagged `stale`.
+- **Empty vs unavailable** — `empty` means sufficient successful, eligible coverage establishes no eligible departures in the 90-minute horizon. `unavailable` means insufficient reliable data (failed/missing/expired sources or unusable records); it is not an assertion that nothing is running.
+- **Unresolved identity** — ordinary live V3 predictions are omitted and marked `invalid_records` because their service day cannot be proven; a unique timetable candidate join is not proof. See the [identity evidence report](./scheduled-outcomes.md#identity-evidence-report).
 
 ## Composition
 
 - `schema.ts`: v1 wire schemas, fixed service IDs, bounded vocabulary and arrays.
 - `normalized-outcomes.ts`: `NormalizedOutcomes.Service.prepare()` completes upstream work and returns a request-local coherent `Prepared` view with a pure, synchronous `select(referenceAt)` function. The reference is integer Unix seconds, matching the wire clock. Selection must not read another clock, perform I/O, or mutate shared state; capture required state during preparation, not lazily from a mutable cache.
-- `scheduled-outcomes.ts`: internal `ScheduledOutcomes.layer` implements the preparation/selection seam using the real `MbtaSource.Service`, reconciling only explicitly evidenced prediction identity. Explicitly provide `MbtaSource.layer`, `IdentityEvidence.v3Gate` and a non-retrying `HttpClient` transport plus configuration. See [scheduled composition and identity evidence](./scheduled-outcomes.md) for limits and deferred work.
-- `identity-evidence.ts`: the fail-closed prediction service-day evidence gate. `v3Gate` is the live composition (V3 supplies no dated proof, so no live prediction is ever resolved); `synthetic` providers are clearly labeled engine-scenario proof inputs used by offline tests, never claims about live V3 fields. Reconciliation in `scheduled-outcomes.ts` therefore does **not** establish that ordinary live V3 predictions have a proven service day.
-- `snapshot.ts`: `SnapshotApplication.Service.get()` awaits preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
-- `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including future cached data.
-- `protection.ts`: the instance-local device request allowance. `Allowance` grants capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. `SnapshotApplication.layer` composes one allowance per application instance; authenticated requests consume it before outcome acquisition, rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing, and unauthorized requests never reach it.
+- `scheduled-outcomes.ts`: internal `ScheduledOutcomes.layer` implements the seam using the real `MbtaSource.Service`, with shared refresh coordination, retained evidence and exact policy. See [scheduled composition, retention and identity evidence](./scheduled-outcomes.md) for guarantees and limits.
+- `mbta-source.ts`: the version-pinned MBTA adapter (bounds, conditional revalidation, redaction). `MbtaSource.layer` requires `MBTA_API_KEY` through Config and fails closed; `MbtaSource.layerWithKey` serves offline fixture compositions that own a synthetic, non-secret credential.
+- `identity-evidence.ts`: the fail-closed prediction service-day evidence gate. `v3Gate` is the live composition (V3 supplies no dated proof, so no live prediction is ever resolved); `synthetic` providers are clearly labeled engine-scenario proof inputs used by offline tests and the engine mode, never claims about live V3 fields.
+- `source-fixtures.ts`: the clock-relative fixture transport (timetable pages per explicit day with Last-Modified/304 support; V3-shaped undated predictions) and the engine-scenario evidence provider.
+- `pipeline.ts`: the three finished compositions — `fixtureOutcomes`, `engineOutcomes`, `liveOutcomes` — plus `modeConfig`/`modeOutcomes` for `BEACON_MODE` selection.
+- `snapshot.ts`: `SnapshotApplication.Service.get()` authenticates (middleware), takes the instance-local allowance, awaits preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
+- `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including cached data.
+- `protection.ts`: the instance-local device request allowance: capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. Rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing.
 - `http.ts`: `SnapshotApi`, group `snapshot`, endpoint `get`, and thin `SnapshotHandlersLive`.
+- `node.ts`: the scoped Node 24 listener; `serve(outcomesLayer)` builds the application before opening the socket, closes/stops accepting connections on scope exit, and awaits socket/body cleanup before application disposal.
 - `web.ts`: `makeWebHandler(outcomesLayer, authLayer?)` returns an in-process Web `handler` and explicit async `dispose`. Finish requests and consume or cancel response bodies **before** disposal. There is no process-global runtime.
+- `dev.ts`: the development entrypoint mapping `BEACON_MODE` onto the pipeline compositions.
+- `fixtures.ts`: the normalized-outcomes fixture seam used by wire/auth/concurrency tests; it is not the dev default, which exercises the real pipeline.
 
-Service leaves self-export canonical namespaces; import `SnapshotApplication` from `./src/snapshot.ts`, `NormalizedOutcomes` from `./src/normalized-outcomes.ts`, and `DeviceAuth` from `./src/auth.ts`. Obtain application operations with `yield* SnapshotApplication.Service`; provide `SnapshotApplication.layer` with an explicit `NormalizedOutcomes.Service` implementation. The package index relays these same namespace identities.
+Service leaves self-export canonical namespaces; import `SnapshotApplication` from `./src/snapshot.ts`, `NormalizedOutcomes` from `./src/normalized-outcomes.ts`, `Pipeline` from `./src/pipeline.ts`, and `DeviceAuth` from `./src/auth.ts`. Obtain application operations with `yield* SnapshotApplication.Service`; provide `SnapshotApplication.layer` with an explicit `NormalizedOutcomes.Service` implementation. The package index relays these same namespace identities.
 
-The stateful test helper `test/helpers/normalized-outcomes.ts` exposes `NormalizedOutcomesFixture.testLayer(outcomes, advance?)` and `NormalizedOutcomesFixture.TestService` for preparation-count inspection. The helper also accepts a pure selector in place of static outcomes for synthetic final-reference scenarios. Both test and production tags share the same fixture instance.
+## Testing
 
-Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and fixture-backed application layers for deterministic Effect-native tests. Supply configuration via `ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: syntheticKey }))`. Do not forward a test clock into a separate Web runtime.
+Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and composed pipeline layers for deterministic Effect-native tests; supply configuration via `ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: syntheticKey }))`. Do not forward a test clock into a separate Web runtime. `test/acceptance.test.ts` exercises cross-feature behavior through the authenticated boundary over the fixture transport; `test/node.test.ts` covers the real Node listener lifecycle on an ephemeral loopback port. All suites run offline with synthetic credentials and TestClock time; no automated test contacts MBTA.
+
+`test/helpers/normalized-outcomes.ts` exposes `NormalizedOutcomesFixture.testLayer(outcomes, advance?)` and `NormalizedOutcomesFixture.TestService` for preparation-count inspection on wire-contract tests.
 
 ## Device key
 
@@ -51,10 +95,10 @@ Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and
 
 The only accepted credential location is `Authorization: Bearer <key>`. WebCrypto HMAC-SHA-256 `verify` performs the fixed-size MAC comparison; application code never compares secret strings. Configuration and authentication errors contain no secret or underlying error detail. Missing or invalid configuration fails layer acquisition closed. Only one key is accepted; replacement is downtime-tolerant, without overlap machinery.
 
-Snapshot responses and endpoint authentication/application errors carry `Cache-Control: no-store`. Invalid normalized output produces a redacted whole-request failure rather than HTTP 200, truncation or invented outcomes; allowance exhaustion produces an empty 429 with `Retry-After` and no snapshot body. The actual encoded UTF-8 JSON is checked against 4096 bytes. All three services, including all-unavailable outcomes, can produce a useful clock.
+Snapshot responses and endpoint authentication/application errors carry `Cache-Control: no-store`. Invalid normalized output produces a redacted whole-request failure rather than HTTP 200, truncation or invented outcomes; allowance exhaustion produces an empty 429 with `Retry-After` and no snapshot body. The actual encoded UTF-8 JSON is checked against 4096 bytes. All three services, including all-unavailable outcomes, produce a useful clock with HTTP 200.
 
 ## Deferred
 
-Static normalized fixtures must already be valid at the controlled reference instant. The #14/#15 composition now implements request-local source acquisition, scheduled fallback, dated selection, validation expiry, bounds and evidence-gated prediction reconciliation with explicit dated engine scenarios. Retained exclusions across requests, refresh/cache coordination, conditional requests, instance-wide sharing/concurrency, cooldowns, deployment and hardware/TLS acceptance remain downstream requirements. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system. The opt-in scheduled smoke command is loopback-only and experimental; no production safeguards are waived.
+Production HTTPS/Vercel deployment, production entrypoint provisioning, DNS/certificates, secrets management, hosting acceptance, rollback/rotation, Matrix Portal S3 firmware and hardware validation, live identity/DST/capacity proof, and new transit policy remain explicitly out of scope. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system, and enabling that requires an evidence-backed, owner-approved follow-up — never silent inference.
 
 From the repository root: `bun run typecheck`, `bun run lint`, `bun run fmt:check`, `bun run test` (not `bun test`).

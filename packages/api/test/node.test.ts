@@ -4,10 +4,13 @@ import { TestClock } from "effect/testing";
 import * as http from "node:http";
 import { connect } from "node:net";
 import { vi } from "vitest";
+import { HttpClient } from "effect/unstable/http";
 import { OfflineFixtures } from "../src/fixtures.ts";
 import { serve } from "../src/node.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
+import { Pipeline } from "../src/pipeline.ts";
 import { Snapshot } from "../src/schema.ts";
+import { FixtureTransport } from "../src/source-fixtures.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const config = (values: Record<string, unknown> = {}) =>
@@ -176,5 +179,121 @@ for (const deviceKey of [undefined, "", "short", "g".repeat(64)]) {
       const error = yield* serve().pipe(Effect.scoped, Effect.flip);
       expect(error._tag).toBe("DeviceKeyConfigurationError");
     }).pipe(Effect.provide(config({ DEVICE_KEY: deviceKey }))),
+  );
+}
+
+const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000; // Boston 07:00 EST
+
+type HttpTransport = Parameters<typeof HttpClient.make>[0];
+
+/** Fixture transport with observable upstream call counts. */
+const countingFixture = () => {
+  let calls = 0;
+  const counted: HttpTransport = (request, url) =>
+    Effect.tap(FixtureTransport.transport(request, url), () =>
+      Effect.sync(() => {
+        calls++;
+      }),
+    );
+  return {
+    layer: Layer.succeed(HttpClient.HttpClient, HttpClient.make(counted)),
+    calls: () => calls,
+  };
+};
+
+it.effect(
+  "serves the real fixture pipeline on loopback; a configured MBTA key alone stays fixture",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(referenceAt * 1000);
+      const upstream = countingFixture();
+      const first = yield* Effect.gen(function* () {
+        const address = yield* serve(Pipeline.fixtureOutcomes(upstream.layer));
+        if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
+        const url = `http://127.0.0.1:${address.port}/v1/snapshot`;
+        const unauthorized = yield* request(url, false);
+        expect(unauthorized.status).toBe(401);
+        expect(unauthorized.cacheControl).toBe("no-store");
+        expect(upstream.calls()).toBe(0); // authentication before any source work
+        const ok = yield* request(url, true);
+        expect(ok.status).toBe(200);
+        expect(ok.cacheControl).toBe("no-store");
+        const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(ok.body);
+        expect(snapshot.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+        // The evidence gate stays closed for V3-shaped fixture predictions:
+        // scheduled fallback is served and honestly labeled.
+        for (const outcome of Object.values(snapshot.services)) {
+          expect(outcome.state).toBe("available");
+          for (const departure of outcome.departures) expect(departure.source).toBe("scheduled");
+        }
+        const cold = upstream.calls();
+        expect(cold).toBe(12); // 3 prediction scopes + 9 dated timetable scopes
+        const warm = yield* request(url, true);
+        expect(warm.status).toBe(200);
+        expect(upstream.calls()).toBe(cold); // nothing due within the refresh ages
+        return address.port;
+      }).pipe(Effect.scoped, Effect.provide(config({ MBTA_API_KEY: "present-but-ignored" })));
+
+      // An explicit MBTA key never switches the default fixture mode, and the
+      // listener restarts cleanly on the same port with fresh application state.
+      yield* Effect.gen(function* () {
+        const address = yield* serve(Pipeline.fixtureOutcomes(upstream.layer));
+        if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
+        expect(address.port).toBe(first);
+        expect((yield* request(`http://127.0.0.1:${address.port}/v1/snapshot`, true)).status).toBe(
+          200,
+        );
+        expect(upstream.calls()).toBe(24); // the new instance cold-refreshes again
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(config({ PORT: String(first), MBTA_API_KEY: "present-but-ignored" })),
+      );
+    }),
+);
+
+it.effect("explicit live mode serves the real Config-backed adapter offline", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    const upstream = countingFixture();
+    yield* Effect.gen(function* () {
+      const address = yield* serve(Pipeline.liveOutcomes(upstream.layer));
+      if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
+      const url = `http://127.0.0.1:${address.port}/v1/snapshot`;
+      const ok = yield* request(url, true);
+      expect(ok.status).toBe(200);
+      const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(ok.body);
+      expect(snapshot.clock.referenceAt).toBe(referenceAt);
+      expect(upstream.calls()).toBe(12);
+    }).pipe(Effect.scoped, Effect.provide(config({ MBTA_API_KEY: "synthetic-mbta-key" })));
+  }),
+);
+
+it.effect("live mode fails closed before opening the listener when MBTA_API_KEY is missing", () =>
+  Effect.gen(function* () {
+    const spy = vi.spyOn(http.Server.prototype, "listen");
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+    const noUpstream = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("no upstream during configuration")),
+    );
+    const error = yield* serve(Pipeline.liveOutcomes(noUpstream)).pipe(Effect.scoped, Effect.flip);
+    expect(error._tag).toBe("MbtaSource.ConfigurationError");
+    expect(spy.mock.calls).toHaveLength(0);
+  }).pipe(Effect.provide(config())),
+);
+
+for (const mbtaKey of ["", "   ", "ключ"] as const) {
+  it.effect(`live mode fails closed for invalid MBTA_API_KEY (${JSON.stringify(mbtaKey)})`, () =>
+    Effect.gen(function* () {
+      const noUpstream = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("no upstream during configuration")),
+      );
+      const error = yield* serve(Pipeline.liveOutcomes(noUpstream)).pipe(
+        Effect.scoped,
+        Effect.flip,
+      );
+      expect(error._tag).toBe("MbtaSource.ConfigurationError");
+    }).pipe(Effect.provide(config({ MBTA_API_KEY: mbtaKey }))),
   );
 }
