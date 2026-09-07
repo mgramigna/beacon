@@ -130,13 +130,22 @@ export interface Lookup {
   readonly diagnostics: ReadonlyArray<Problem>;
   readonly metadata: ReadonlyArray<Metadata>;
 }
+/** Optional, synchronous negative-evidence observer; never publishes partial positive facts. */
+export interface Observer {
+  readonly invalidRecords: () => void;
+}
 export interface Interface {
   /** Absolute Unix milliseconds; one deadline covers the entire lookup. */
-  readonly predictions: (service: FixedService, deadline: number) => Effect.Effect<Lookup>;
+  readonly predictions: (
+    service: FixedService,
+    deadline: number,
+    observer?: Observer,
+  ) => Effect.Effect<Lookup>;
   readonly timetable: (
     service: FixedService,
     day: ServiceDay,
     deadline: number,
+    observer?: Observer,
   ) => Effect.Effect<Lookup>;
 }
 export class Service extends Context.Service<Service, Interface>()("beacon/MbtaSource") {}
@@ -170,7 +179,15 @@ export const layer = Layer.effect(
       service: FixedService,
       day: ServiceDay | undefined,
       deadline: number,
+      observer?: Observer,
     ) {
+      let invalidObserved = false;
+      const observeInvalid = () => {
+        if (!invalidObserved) {
+          invalidObserved = true;
+          observer?.invalidRecords();
+        }
+      };
       const facts: Fact[] = [];
       const diagnostics: Problem[] = [];
       const metadata: Metadata[] = [];
@@ -286,6 +303,7 @@ export const layer = Layer.effect(
             const decoded = yield* Schema.decodeUnknownEffect(Resource)(raw).pipe(Effect.result);
             if (decoded._tag === "Failure") {
               malformedRecords++;
+              observeInvalid();
               if (diagnostics.length < 32)
                 diagnostics.push(new Problem({ code: "record", page, record: index }));
               continue;
@@ -318,6 +336,8 @@ export const layer = Layer.effect(
                   !semanticValues[field].includes(value),
               )
               .map(([field]) => field);
+            if (!scopeMatches || unresolved.length > 0 || uninterpreted.length > 0)
+              observeInvalid();
             facts.push({
               source,
               scopeMatches,
@@ -415,11 +435,11 @@ export const layer = Layer.effect(
       );
     });
     return Service.of({
-      predictions: Effect.fn("MbtaSource.predictions")((service, deadline) =>
-        lookup(service, undefined, deadline),
+      predictions: Effect.fn("MbtaSource.predictions")((service, deadline, observer) =>
+        lookup(service, undefined, deadline, observer),
       ),
-      timetable: Effect.fn("MbtaSource.timetable")((service, day, deadline) =>
-        lookup(service, day, deadline),
+      timetable: Effect.fn("MbtaSource.timetable")((service, day, deadline, observer) =>
+        lookup(service, day, deadline, observer),
       ),
     });
   }),

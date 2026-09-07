@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { vi } from "vitest";
 import { OfflineFixtures } from "../src/fixtures.ts";
 import { serve } from "../src/node.ts";
+import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { Snapshot } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
@@ -36,6 +37,27 @@ const request = (url: string, authenticated: boolean, cancel = false) =>
       if (!response.bodyUsed) await response.body?.cancel();
     }
   });
+
+it.effect("selects offline fixtures at the final reference rather than preparation time", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(1894708800000);
+    const outcomes = yield* NormalizedOutcomes.Service;
+    const prepared = yield* outcomes.prepare();
+    yield* TestClock.adjust("1 hour");
+
+    for (const referenceAt of [1894712400, 1894716000]) {
+      const selected = prepared.select(referenceAt);
+      expect(selected.green_b_inbound.departures[0]).toEqual({
+        source: "predicted",
+        departureAt: referenceAt + 300,
+        validatedAt: referenceAt,
+        validUntil: referenceAt + 60,
+        flags: [],
+      });
+      expect(prepared.select(referenceAt)).toEqual(selected);
+    }
+  }).pipe(Effect.provide(OfflineFixtures.layer)),
+);
 
 it.effect("serves authenticated offline fixtures on loopback even with an MBTA key", () =>
   Effect.gen(function* () {

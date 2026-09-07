@@ -1,29 +1,30 @@
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
-import { ServiceOutcomes, SnapshotUnavailable } from "./schema.ts";
+import type { ServiceOutcomes } from "./schema.ts";
 
-/** Explicit synthetic outcomes, relative to the Effect clock on every read. */
+/** Explicit synthetic outcomes, relative to each snapshot's final clock reference. */
 export const layer = Layer.succeed(NormalizedOutcomes.Service, {
-  acquire: Effect.fn("OfflineFixtures.acquire")(function* () {
-    const now = Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000);
-    return yield* Schema.decodeUnknownEffect(ServiceOutcomes)({
-      green_b_inbound: {
-        state: "available",
-        reasons: [],
-        departures: [
-          {
-            source: "predicted",
-            departureAt: now + 300,
-            validatedAt: now,
-            validUntil: now + 60,
-            flags: [],
-          },
-        ],
-      },
-      green_b_outbound: { state: "empty", reasons: [], departures: [] },
-      "65_inbound": { state: "unavailable", reasons: ["realtime_unavailable"], departures: [] },
-    }).pipe(Effect.mapError(() => new SnapshotUnavailable()));
-  }),
+  prepare: Effect.fn("OfflineFixtures.prepare")(() =>
+    Effect.succeed({
+      select: (referenceAt: number): ServiceOutcomes => ({
+        green_b_inbound: {
+          state: "available",
+          reasons: [],
+          departures: [
+            {
+              source: "predicted",
+              departureAt: referenceAt + 300,
+              validatedAt: referenceAt,
+              validUntil: referenceAt + 60,
+              flags: [],
+            },
+          ],
+        },
+        green_b_outbound: { state: "empty", reasons: [], departures: [] },
+        "65_inbound": { state: "unavailable", reasons: ["realtime_unavailable"], departures: [] },
+      }),
+    }),
+  ),
 });
 
 export * as OfflineFixtures from "./fixtures.ts";

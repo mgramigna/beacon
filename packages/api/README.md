@@ -1,6 +1,6 @@
-# Snapshot API foundation
+# Snapshot API
 
-Offline, fixture-backed Effect v4 foundation for `GET /v1/snapshot` (issues #9, #6 and #5). This is **not a production deployment or transit implementation**. The local Node listener explicitly composes offline fixtures; no MBTA credentials are needed.
+Authenticated Effect v4 `GET /v1/snapshot`, with an internal source-backed **scheduled-only** composition (#14) alongside the offline normalized fixture seam. This is **not a finished live transit system or production deployment**. Tests and default development remain offline. An explicit [experimental local scheduled smoke runner](./scheduled-smoke.md) is available via root `bun run smoke:scheduled`; it is not finished live mode.
 
 ## Local development (Node 24)
 
@@ -25,12 +25,13 @@ curl --header "Authorization: Bearer ${DEVICE_KEY}" http://127.0.0.1:3000/v1/sna
 
 Avoid shell tracing and verbose curl output, which can expose authorization headers. A 401 means the bearer key is absent or wrong. Missing/invalid server keys and invalid ports fail startup. Local HTTP is **not production HTTPS or safe credential transport over untrusted networks**; do not expose or forward this listener publicly.
 
-Startup explicitly reports offline fixture mode. Fixtures are clock-relative normalized outcomes, not a transit-policy engine or source-backed integration. `MBTA_API_KEY` is ignored, even when configured; no MBTA requests or key validation occur. Live mode, request throttling and refresh integration remain deferred.
+The default development listener explicitly reports offline fixture mode. Fixtures are clock-relative normalized outcomes, not a transit-policy engine or source-backed integration. In this mode, `MBTA_API_KEY` is ignored, even when configured; no MBTA requests or key validation occur. Real upstream access requires the separate opt-in scheduled smoke command linked above. Finished live mode, request throttling and refresh integration remain deferred.
 
 ## Composition
 
 - `schema.ts`: v1 wire schemas, fixed service IDs, bounded vocabulary and arrays.
 - `normalized-outcomes.ts`: `NormalizedOutcomes.Service.prepare()` completes upstream work and returns a request-local coherent `Prepared` view with a pure, synchronous `select(referenceAt)` function. The reference is integer Unix seconds, matching the wire clock. Selection must not read another clock, perform I/O, or mutate shared state; capture required state during preparation, not lazily from a mutable cache.
+- `scheduled-outcomes.ts`: internal `ScheduledOutcomes.layer` implements the preparation/selection seam using the real `MbtaSource.Service`. Explicitly provide `MbtaSource.layer` and a non-retrying `HttpClient` transport plus configuration. See [scheduled composition and identity evidence](./scheduled-outcomes.md) for limits and deferred work.
 - `snapshot.ts`: `SnapshotApplication.Service.get()` awaits preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
 - `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including future cached data.
 - `http.ts`: `SnapshotApi`, group `snapshot`, endpoint `get`, and thin `SnapshotHandlersLive`.
@@ -52,6 +53,6 @@ Snapshot responses and endpoint authentication/application errors carry `Cache-C
 
 ## Deferred
 
-Static normalized fixtures must already be valid at the controlled reference instant. Downstream implementations should prepare bounded upstream data and a coherent state view, then derive final supported Boston service dates and apply eligibility/reconciliation in `select(referenceAt)` without restarting upstream work for missing coverage. This seam prefactor (#12) does not implement transit selection, expiry, reconciliation, fallback, MBTA pipeline wiring, refresh/cache coordination, deadlines, throttling, deployment or hardware/TLS acceptance. No live-mode command is enabled. Those remain downstream requirements, not waived production safeguards.
+Static normalized fixtures must already be valid at the controlled reference instant. The #14 composition now implements request-local source acquisition, scheduled fallback, dated selection, validation expiry and bounds. Prediction identity/reconciliation, retained exclusions, refresh/cache coordination, conditional requests, instance-wide sharing/concurrency, cooldowns, request throttling, deployment and hardware/TLS acceptance remain downstream requirements. The opt-in scheduled smoke command is loopback-only and experimental; no production safeguards are waived.
 
 From the repository root: `bun run typecheck`, `bun run lint`, `bun run fmt:check`, `bun run test` (not `bun test`).

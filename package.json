@@ -18,6 +18,7 @@
   },
   "type": "module",
   "scripts": {
+    "smoke:scheduled": "node --env-file=.env packages/api/src/scheduled-smoke-main.ts",
     "dev": "bun run --filter='*' --parallel --if-present dev",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
