@@ -1,4 +1,4 @@
-import { Clock, DateTime, Effect, Layer, SynchronizedRef } from "effect";
+import { Clock, Context, DateTime, Effect, Layer, Ref, Semaphore, SynchronizedRef } from "effect";
 import { IdentityEvidence } from "./identity-evidence.ts";
 import { MbtaSource, ServiceDay } from "./mbta-source.ts";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
@@ -15,6 +15,58 @@ const timetableRefreshAge = 3600;
 const timetableValidity = 86400;
 /** Departures are displayed within [referenceAt, referenceAt + horizon]. */
 const horizon = 5400;
+/** Ordinary upstream failure cooldown per lookup scope. */
+const ordinaryCooldownMs = 30_000;
+/** Upstream 401/403 authentication cooldown, instance-wide (one shared key). */
+const authCooldownMs = 300_000;
+/** Instance-wide 429 pause when neither Retry-After nor a reset header is usable. */
+const rateFallbackMs = 60_000;
+/** Any parsed cooldown is clamped into this bound; unusable parses yield no cooldown. */
+const maxCooldownSeconds = 3600;
+/** Bounded redacted diagnostics ring length. */
+const maxDiagnostics = 64;
+
+/** Bounded redacted diagnostic entry: lookup scope, duration, upstream status,
+ * cache outcome and applied cooldown. Entries never contain keys, raw bodies,
+ * resource IDs or secret-bearing transport/schema error payloads. */
+export interface DiagnosticEntry {
+  readonly scope: string;
+  readonly outcome: "refresh" | "retained" | "cooled" | "deadline" | "queued";
+  readonly durationMs?: number;
+  readonly status?: number;
+  readonly cooldownSeconds?: number;
+}
+export class TransitDiagnostics extends Context.Service<
+  TransitDiagnostics,
+  { readonly recent: () => Effect.Effect<ReadonlyArray<DiagnosticEntry>> }
+>()("beacon/TransitDiagnostics") {}
+
+const clampCooldownSeconds = (seconds: number): number | null => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const whole = Math.ceil(seconds);
+  return whole > maxCooldownSeconds ? null : whole;
+};
+/** Retry-After as delta-seconds. */
+const parseDeltaSeconds = (value: string | undefined): number | null => {
+  if (value === undefined || !/^\d{1,5}$/.test(value.trim())) return null;
+  return clampCooldownSeconds(Number(value.trim()));
+};
+/** Retry-After as an HTTP-date, always measured from the observed instant. */
+const parseHttpDateSeconds = (value: string | undefined, nowMs: number): number | null => {
+  if (value === undefined) return null;
+  const at = Date.parse(value.trim());
+  if (!Number.isFinite(at)) return null;
+  return clampCooldownSeconds((at - nowMs) / 1000);
+};
+/** Rate-limit reset: epoch seconds (MBTA) or small delta seconds; magnitude decides. */
+const parseResetSeconds = (value: string | undefined, nowMs: number): number | null => {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  if (!/^\d{1,10}$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (parsed > 1_000_000_000) return clampCooldownSeconds(parsed - nowMs / 1000);
+  return clampCooldownSeconds(parsed);
+};
 
 interface Generation {
   readonly lookup: MbtaSource.Lookup;
@@ -59,9 +111,26 @@ interface Plan {
  * complete success, failure without validation renewal, and request-driven
  * supported-date cleanup that must remove several scopes together. Effect
  * caching is ordinary per-key TTL/dedupe machinery and cannot express those
- * coupled transitions; explicit retention is used instead. Refresh coalescing
- * per lookup scope is provided by per-scope SynchronizedRef serialization with
- * a due-ness recheck under the lock.
+ * coupled transitions; explicit retention is used instead.
+ *
+ * Shared refresh coordination: identical lookup scopes coalesce through
+ * per-scope SynchronizedRef serialization plus a due-ness/deadline/cooldown
+ * recheck after every queue (scope lock and permit queues included), so a
+ * joining caller never extends an existing refresh's deadline and queued work
+ * observes newly applied cooldowns. An instance-wide three-permit semaphore
+ * bounds upstream HTTP requests across callers, kinds and pages (one permit
+ * per lookup; pages inside a lookup are serial). Permits are taken before the
+ * scope lock, so a lock holder always holds a permit and no permit waiter can
+ * be blocked by a lock it needs. Cooldowns (ordinary 30s per scope, 401/403
+ * five-minute instance-wide authentication, 429 instance-wide pause until the
+ * later usable Retry-After/reset or a 60s fallback) never renew validation.
+ *
+ * Participant lifetimes: every refresh task runs inside the participating
+ * request's prepare fiber. Cancelling one participant interrupts only that
+ * participant's own tasks; shared instance state is only mutated by completed
+ * steps, so another participant's work is never cancelled or corrupted by it.
+ * Once no participant fibers remain, no upstream work continues and no
+ * detached/background refresh is left running.
  */
 /**
  * Accepted limitations, documented per the snapshot-state ticket: cached state
@@ -74,11 +143,75 @@ interface Plan {
  * Incomplete live development mode stays disabled: only the offline fixture
  * composition is wired for local serving.
  */
-export const layer = Layer.effect(
-  NormalizedOutcomes.Service,
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const evidence = yield* IdentityEvidence.Service;
+    // Instance-wide upstream coordination state, shared across callers.
+    // At most three MBTA HTTP requests in flight (one permit per lookup; pages
+    // inside a lookup are serial), shared across callers, kinds and pages.
+    const httpPermits = yield* Semaphore.make(3);
+    /** Ordinary-failure cooldown per lookup scope key (Unix ms until). Written
+     * only inside that scope's SynchronizedRef lock. */
+    const scopeCooldowns = new Map<string, number>();
+    /** Instance-wide pauses (authentication 401/403, rate limit 429). */
+    const pauseRef = yield* Ref.make<{ until: number; kind: "auth" | "rate" | "none" }>({
+      until: 0,
+      kind: "none",
+    });
+    const diagnosticLog = yield* Ref.make<ReadonlyArray<DiagnosticEntry>>([]);
+    const recordDiagnostic = (entry: DiagnosticEntry) =>
+      Ref.update(diagnosticLog, (list) =>
+        list.length >= maxDiagnostics
+          ? [...list.slice(list.length - maxDiagnostics + 1), entry]
+          : [...list, entry],
+      );
+    const setPause = (until: number, kind: "auth" | "rate") =>
+      Ref.update(pauseRef, (current) => (until > current.until ? { until, kind } : current));
+    const predictionScopeKey = (service: MbtaSource.FixedService) => `predictions|${service}`;
+    const timetableScopeKey = (service: MbtaSource.FixedService, day: ServiceDay) =>
+      `timetable|${service}|${day}`;
+    const cooling = (
+      scopeKey: string,
+      nowMs: number,
+      pause: { until: number; kind: "auth" | "rate" | "none" },
+    ): "auth" | "rate" | "scope" | null => {
+      if (nowMs < pause.until) return pause.kind === "auth" ? "auth" : "rate";
+      if (nowMs < (scopeCooldowns.get(scopeKey) ?? 0)) return "scope";
+      return null;
+    };
+    /** Derive cooldown state from a finished lookup: the decisive status is the
+     * last response's (pages after a rejection never start). MBTA rejections
+     * stay transit-internal: they set cooldowns and degradation, never a direct
+     * device 429/403. */
+    const applyCooldownFromLookup = Effect.fn("ScheduledOutcomes.applyCooldown")(function* (
+      scopeKey: string,
+      lookup: MbtaSource.Lookup,
+      nowMs: number,
+    ) {
+      const last = lookup.metadata[lookup.metadata.length - 1];
+      const status = last?.status;
+      if (last !== undefined && (status === 401 || status === 403)) {
+        yield* setPause(nowMs + authCooldownMs, "auth");
+        return { status, cooldownSeconds: authCooldownMs / 1000 };
+      }
+      if (last !== undefined && status === 429) {
+        const usable = [
+          parseDeltaSeconds(last.headers["retry-after"]) ??
+            parseHttpDateSeconds(last.headers["retry-after"], nowMs),
+          parseResetSeconds(last.headers["x-ratelimit-reset"], nowMs),
+        ].filter((seconds): seconds is number => seconds !== null);
+        const seconds = usable.length > 0 ? Math.max(...usable) : rateFallbackMs / 1000;
+        yield* setPause(nowMs + seconds * 1000, "rate");
+        return { status, cooldownSeconds: seconds };
+      }
+      if (lookup.coverage !== "complete") {
+        scopeCooldowns.set(scopeKey, nowMs + ordinaryCooldownMs);
+        return { status, cooldownSeconds: ordinaryCooldownMs / 1000 };
+      }
+      scopeCooldowns.delete(scopeKey);
+      return { status, cooldownSeconds: undefined };
+    });
     const zone = yield* DateTime.zoneMakeNamedEffect("America/New_York").pipe(
       Effect.mapError(() => new SnapshotUnavailable()),
     );
@@ -129,8 +262,36 @@ export const layer = Layer.effect(
       return generation === undefined || nowS >= generation.validatedAt + timetableRefreshAge;
     };
 
-    const refreshPrediction = (
+    /** Acquire one instance-wide upstream permit, bounded by the caller's own
+     * remaining budget, then run `use` while holding it (released on every exit,
+     * including interruption, so a cancelled participant never leaks a permit).
+     * The permit is taken before the scope lock so a lock holder always holds a
+     * permit: permit waiters can never be blocked by a lock they need. */
+    const runWithPermit = Effect.fn("ScheduledOutcomes.runWithPermit")(function* (
+      scopeKey: string,
+      deadline: number,
+      use: Effect.Effect<void>,
+    ) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const gotPermit = yield* httpPermits.take(1).pipe(
+        Effect.as(true),
+        Effect.timeoutOrElse({
+          duration: Math.max(0, deadline - nowMs),
+          orElse: () => Effect.succeed(false),
+        }),
+      );
+      if (!gotPermit) {
+        // Queued longer than this participant's own budget: not an upstream
+        // failure, so no cooldown applies.
+        yield* recordDiagnostic({ scope: scopeKey, outcome: "queued" });
+        return;
+      }
+      yield* Effect.ensuring(use, httpPermits.release(1));
+    });
+
+    const modifyPrediction = (
       service: MbtaSource.FixedService,
+      scopeKey: string,
       deadline: number,
       onInvalid: () => void,
     ) => {
@@ -139,13 +300,30 @@ export const layer = Layer.effect(
         ref,
         (current): Effect.Effect<readonly [undefined, PredictionScope]> =>
           Effect.gen(function* () {
-            // Recheck under the scope lock: an overlapping request's refresh may
-            // already have renewed this scope, and this body must not duplicate it.
+            // Recheck after every queue (permit queues and this scope lock): an
+            // overlapping request's refresh may already have renewed this scope,
+            // this participant's budget may be spent, or a cooldown may have
+            // been applied while this task waited.
             const nowMs = yield* Clock.currentTimeMillis;
             const nowS = Math.floor(nowMs / 1000);
-            if (nowMs >= deadline) return [undefined, current] as const;
+            if (nowMs >= deadline) {
+              yield* recordDiagnostic({ scope: scopeKey, outcome: "deadline" });
+              return [undefined, current] as const;
+            }
             const generation = current.generation;
             if (generation !== undefined && nowS < generation.validatedAt + predictionRefreshAge) {
+              return [undefined, current] as const;
+            }
+            const pause = yield* Ref.get(pauseRef);
+            const cooled = cooling(scopeKey, nowMs, pause);
+            if (cooled !== null) {
+              const untilMs =
+                cooled === "scope" ? (scopeCooldowns.get(scopeKey) ?? nowMs) : pause.until;
+              yield* recordDiagnostic({
+                scope: scopeKey,
+                outcome: "cooled",
+                cooldownSeconds: Math.max(0, Math.ceil((untilMs - nowMs) / 1000)),
+              });
               return [undefined, current] as const;
             }
             const observed = { invalidRecords: false };
@@ -168,6 +346,15 @@ export const layer = Layer.effect(
               },
             };
             const lookup = yield* source.predictions(service, deadline, observer);
+            const finishedMs = yield* Clock.currentTimeMillis;
+            const applied = yield* applyCooldownFromLookup(scopeKey, lookup, finishedMs);
+            yield* recordDiagnostic({
+              scope: scopeKey,
+              outcome: lookup.coverage === "complete" ? "refresh" : "retained",
+              durationMs: Math.max(0, finishedMs - nowMs),
+              status: applied.status,
+              cooldownSeconds: applied.cooldownSeconds,
+            });
             const validatedAt = Math.floor(nowS);
             if (lookup.coverage === "complete") {
               // A complete successful generation — including a complete empty —
@@ -193,9 +380,33 @@ export const layer = Layer.effect(
       );
     };
 
-    const refreshTimetable = (
+    /** One refresh task for a prediction scope. Cheap due-ness and cooldown
+     * checks before queueing; the authoritative rechecks run inside the scope
+     * lock after this participant has queued on the permit and the lock. */
+    const refreshPredictionTask = (
+      service: MbtaSource.FixedService,
+      deadline: number,
+      onInvalid: () => void,
+    ) =>
+      Effect.gen(function* () {
+        const scopeKey = predictionScopeKey(service);
+        const ref = predictionScopes.get(service)!;
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (nowMs >= deadline) return;
+        if (!predictionDue(ref, Math.floor(nowMs / 1000))) return;
+        const pause = yield* Ref.get(pauseRef);
+        if (cooling(scopeKey, nowMs, pause) !== null) return;
+        yield* runWithPermit(
+          scopeKey,
+          deadline,
+          modifyPrediction(service, scopeKey, deadline, onInvalid),
+        );
+      });
+
+    const modifyTimetable = (
       service: MbtaSource.FixedService,
       day: ServiceDay,
+      scopeKey: string,
       deadline: number,
       onInvalid: () => void,
     ) => {
@@ -204,11 +415,27 @@ export const layer = Layer.effect(
         ref,
         (current): Effect.Effect<readonly [undefined, TimetableScope]> =>
           Effect.gen(function* () {
+            // Recheck after every queue (permit queues and this scope lock).
             const nowMs = yield* Clock.currentTimeMillis;
             const nowS = Math.floor(nowMs / 1000);
-            if (nowMs >= deadline) return [undefined, current] as const;
+            if (nowMs >= deadline) {
+              yield* recordDiagnostic({ scope: scopeKey, outcome: "deadline" });
+              return [undefined, current] as const;
+            }
             const generation = current.generation;
             if (generation !== undefined && nowS < generation.validatedAt + timetableRefreshAge) {
+              return [undefined, current] as const;
+            }
+            const pause = yield* Ref.get(pauseRef);
+            const cooled = cooling(scopeKey, nowMs, pause);
+            if (cooled !== null) {
+              const untilMs =
+                cooled === "scope" ? (scopeCooldowns.get(scopeKey) ?? nowMs) : pause.until;
+              yield* recordDiagnostic({
+                scope: scopeKey,
+                outcome: "cooled",
+                cooldownSeconds: Math.max(0, Math.ceil((untilMs - nowMs) / 1000)),
+              });
               return [undefined, current] as const;
             }
             const observed = { invalidRecords: false };
@@ -219,6 +446,15 @@ export const layer = Layer.effect(
               },
             };
             const lookup = yield* source.timetable(service, day, deadline, observer);
+            const finishedMs = yield* Clock.currentTimeMillis;
+            const applied = yield* applyCooldownFromLookup(scopeKey, lookup, finishedMs);
+            yield* recordDiagnostic({
+              scope: scopeKey,
+              outcome: lookup.coverage === "complete" ? "refresh" : "retained",
+              durationMs: Math.max(0, finishedMs - nowMs),
+              status: applied.status,
+              cooldownSeconds: applied.cooldownSeconds,
+            });
             if (lookup.coverage === "complete") {
               // A complete successful generation replaces prior source data atomically.
               return [
@@ -240,30 +476,62 @@ export const layer = Layer.effect(
       );
     };
 
-    return NormalizedOutcomes.Service.of({
+    const refreshTimetableTask = (
+      service: MbtaSource.FixedService,
+      day: ServiceDay,
+      deadline: number,
+      onInvalid: () => void,
+    ) =>
+      Effect.gen(function* () {
+        const scopeKey = timetableScopeKey(service, day);
+        const ref = timetableScope(service, day);
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (nowMs >= deadline) return;
+        if (!timetableDue(ref, Math.floor(nowMs / 1000))) return;
+        const pause = yield* Ref.get(pauseRef);
+        if (cooling(scopeKey, nowMs, pause) !== null) return;
+        yield* runWithPermit(
+          scopeKey,
+          deadline,
+          modifyTimetable(service, day, scopeKey, deadline, onInvalid),
+        );
+      });
+
+    const service = NormalizedOutcomes.Service.of({
       prepare: Effect.fn("ScheduledOutcomes.prepare")(function* () {
         const startedAt = yield* Clock.currentTimeMillis;
         const deadline = startedAt + 5000;
         const nowS = Math.floor(startedAt / 1000);
-        // Each adapter lookup runs pages serially. Three lookup workers therefore also
-        // bound HTTP (including body reads) to three. 12 scopes * 2 pages = 24 requests.
-        // All predictions get first opportunity; queued work shares the original deadline.
-        // Request-local hints record invalid-record observations from traversals
-        // whose generation was never installed (interrupted or unsuccessful):
-        // the degradation must still be visible to this request's selection.
+        // Each adapter lookup runs pages serially and holds exactly one
+        // instance-wide upstream permit, so at most three MBTA HTTP requests
+        // (including body reads) are ever in flight across callers, kinds and
+        // pages. 12 scopes * 2 pages = 24 requests per cold refresh.
+        // All predictions get first opportunity; queued work shares the original
+        // deadline. Request-local hints record invalid-record observations from
+        // traversals whose generation was never installed (interrupted or
+        // unsuccessful): the degradation must still be visible to this
+        // request's selection. Scopes under cooldown or an instance-wide pause
+        // are not queued for upstream work at all.
         const hints = new Set<MbtaSource.FixedService>();
         const observeHint = (service: MbtaSource.FixedService) => () => hints.add(service);
+        const pause = yield* Ref.get(pauseRef);
         const due: Array<Effect.Effect<void>> = [];
         for (const service of services) {
-          const ref = predictionScopes.get(service)!;
-          if (predictionDue(ref, nowS))
-            due.push(refreshPrediction(service, deadline, observeHint(service)));
+          const scopeKey = predictionScopeKey(service);
+          if (
+            predictionDue(predictionScopes.get(service)!, nowS) &&
+            cooling(scopeKey, startedAt, pause) === null
+          )
+            due.push(refreshPredictionTask(service, deadline, observeHint(service)));
         }
         for (const day of daysAt(nowS)) {
           for (const service of services) {
-            const ref = timetableScope(service, day);
-            if (timetableDue(ref, nowS))
-              due.push(refreshTimetable(service, day, deadline, observeHint(service)));
+            const scopeKey = timetableScopeKey(service, day);
+            if (
+              timetableDue(timetableScope(service, day), nowS) &&
+              cooling(scopeKey, startedAt, pause) === null
+            )
+              due.push(refreshTimetableTask(service, day, deadline, observeHint(service)));
           }
         }
         // Do not wait for a prediction-phase barrier: one hung prediction must not
@@ -358,6 +626,16 @@ export const layer = Layer.effect(
         };
       }),
     });
+    return Context.make(NormalizedOutcomes.Service, service).pipe(
+      Context.add(
+        TransitDiagnostics,
+        TransitDiagnostics.of({
+          recent: Effect.fn("ScheduledOutcomes.diagnostics.recent")(function* () {
+            return yield* Ref.get(diagnosticLog);
+          }),
+        }),
+      ),
+    );
   }),
 );
 
