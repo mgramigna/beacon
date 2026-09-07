@@ -5,7 +5,12 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "dev": "node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts",
+    "start": "node --experimental-strip-types --env-file-if-exists=.env src/dev.ts"
+  },
   "dependencies": {
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,6 +1,31 @@
 # Snapshot API foundation
 
-Offline, fixture-backed Effect v4 foundation for `GET /v1/snapshot` (issues #9, #6 and #5). This is **not a production deployment or transit implementation**. No fixtures are silently enabled, no MBTA credentials are needed, and no network listener is provided.
+Offline, fixture-backed Effect v4 foundation for `GET /v1/snapshot` (issues #9, #6 and #5). This is **not a production deployment or transit implementation**. The local Node listener explicitly composes offline fixtures; no MBTA credentials are needed.
+
+## Local development (Node 24)
+
+Install with `bun install`. Create `packages/api/.env` with restrictive permissions (`umask 077` before creating it):
+
+```dotenv
+DEVICE_KEY=<your independently generated nonproduction 64-hex-character key>
+PORT=3000
+```
+
+Generate your own key with a cryptographically secure generator (for example `openssl rand -hex 32`); do not use test keys. `.env` files are ignored by Git; never commit or share them. Examples above are placeholders, not accepted credentials.
+
+From the root, `bun run dev` includes the API watcher. For API only, run `bun run --filter @beacon/api dev`. From `packages/api`, `bun run start` starts without watch. The exact watcher invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`.
+
+The listener binds only `127.0.0.1`. `PORT` is a validated integer from 0 through 65535 (default 3000); 0 selects an ephemeral port, printed at startup. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application.
+
+With the same key loaded into your shell locally, request:
+
+```sh
+curl --header "Authorization: Bearer ${DEVICE_KEY}" http://127.0.0.1:3000/v1/snapshot
+```
+
+Avoid shell tracing and verbose curl output, which can expose authorization headers. A 401 means the bearer key is absent or wrong. Missing/invalid server keys and invalid ports fail startup. Local HTTP is **not production HTTPS or safe credential transport over untrusted networks**; do not expose or forward this listener publicly.
+
+Startup explicitly reports offline fixture mode. Fixtures are clock-relative normalized outcomes, not a transit-policy engine or source-backed integration. `MBTA_API_KEY` is ignored, even when configured; no MBTA requests or key validation occur. Live mode, request throttling and refresh integration remain deferred.
 
 ## Composition
 

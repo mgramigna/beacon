@@ -9,7 +9,7 @@ import { SnapshotApplication } from "./snapshot.ts";
 /** Offline composition only: callers must explicitly supply outcomes and configuration.
  * Finish requests and consume/cancel their bodies before awaiting dispose().
  */
-export const makeWebHandler = <E>(
+export const applicationLayer = <E>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
   auth: typeof DeviceAuth.layer = DeviceAuth.layer,
 ) => {
@@ -19,5 +19,10 @@ export const makeWebHandler = <E>(
     Layer.provide(handlers),
     Layer.provide(HttpServer.layerServices),
   );
-  return HttpRouter.toWebHandler(application, { disableLogger: true });
+  return application;
 };
+
+export const makeWebHandler = <E>(
+  outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
+  auth: typeof DeviceAuth.layer = DeviceAuth.layer,
+) => HttpRouter.toWebHandler(applicationLayer(outcomes, auth), { disableLogger: true });
