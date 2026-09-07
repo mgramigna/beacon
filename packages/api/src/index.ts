@@ -6,3 +6,5 @@ export { DeviceAuth } from "./auth.ts";
 export { RequestAllowance } from "./protection.ts";
 export * from "./http.ts";
 export * from "./web.ts";
+export { Pipeline } from "./pipeline.ts";
+export { FixtureTransport } from "./source-fixtures.ts";

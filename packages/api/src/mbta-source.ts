@@ -193,18 +193,13 @@ const semanticValues: Readonly<Record<string, ReadonlyArray<string | number | bo
  * promptly after abort. Arbitrary hostile finalizers cannot be deadline-bounded.
  * No endpoint/runtime wiring is supplied.
  */
-export const layer = Layer.effect(
-  Service,
+const make = (key: string) =>
   Effect.gen(function* () {
+    if (!key.trim() || !/^[\x21-\x7e]+$/.test(key)) return yield* new ConfigurationError();
     const client = HttpClient.withScope(yield* HttpClient.HttpClient);
     /** Instance-local page representation cache, keyed by canonical request URL
      * (endpoint, filters, explicit service day and pagination parameters). */
     const pageCache = new Map<string, CachedPage>();
-    const secret = yield* Config.redacted("MBTA_API_KEY").pipe(
-      Effect.mapError(() => new ConfigurationError()),
-    );
-    const key = Redacted.value(secret);
-    if (!key.trim() || !/^[\x21-\x7e]+$/.test(key)) return yield* new ConfigurationError();
     const lookup = Effect.fn("MbtaSource.lookup")(function* (
       service: FixedService,
       day: ServiceDay | undefined,
@@ -525,6 +520,19 @@ export const layer = Layer.effect(
         lookup(service, day, deadline, observer),
       ),
     });
+  });
+
+/** Explicit credential for offline fixture compositions that own a synthetic,
+ * non-secret key. Same fail-closed validation as the Config-backed layer. */
+export const layerWithKey = (key: string) => Layer.effect(Service, make(key));
+
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const secret = yield* Config.redacted("MBTA_API_KEY").pipe(
+      Effect.mapError(() => new ConfigurationError()),
+    );
+    return yield* make(Redacted.value(secret));
   }),
 );
 
