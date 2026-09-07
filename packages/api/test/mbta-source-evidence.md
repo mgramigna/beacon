@@ -84,5 +84,16 @@ establish adapter behavior only, not observed production behavior.
   capped at 256 characters. Raw transport causes, URLs, response bodies, resource
   IDs and schema error messages never appear in diagnostics. Source facts are
   domain evidence, not log-safe diagnostics.
-- No cache, date selection, reconciliation, snapshot wiring or orchestration is
-  introduced. Live pinned-version/schema compatibility remains an integration gate.
+- Conditional revalidation is adapter-owned: pages of complete traversals are
+  cached as exact response bodies with IMF-fixdate `Last-Modified` validators.
+  `If-Modified-Since` is sent only against an exactly matching cached request
+  identity (canonical request URL plus pinned API version); a 304 is accepted
+  only with that cached body, whose pagination chain is then reconstructed and
+  validated like any fresh page. A missing-body 304 is a typed failure, never
+  successful validation. Staged representation updates join the shared cache
+  only after a whole traversal completes, so a later-page failure never leaves
+  a partially revalidated cache. Neither a 304, a validation instant nor
+  `Last-Modified` establishes vehicle-observation freshness.
+- No date selection, reconciliation, snapshot wiring or orchestration is
+  introduced here. Live pinned-version/schema compatibility remains an
+  integration gate.

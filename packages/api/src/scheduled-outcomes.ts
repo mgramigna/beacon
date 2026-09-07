@@ -121,9 +121,11 @@ interface Plan {
  * bounds upstream HTTP requests across callers, kinds and pages (one permit
  * per lookup; pages inside a lookup are serial). Permits are taken before the
  * scope lock, so a lock holder always holds a permit and no permit waiter can
- * be blocked by a lock it needs. Cooldowns (ordinary 30s per scope, 401/403
- * five-minute instance-wide authentication, 429 instance-wide pause until the
- * later usable Retry-After/reset or a 60s fallback) never renew validation.
+ * be blocked by a lock it needs. Conditional revalidations go
+ * through the same permits, deadlines and cooldown policy as fresh requests.
+ * Cooldowns (ordinary 30s per scope, 401/403 five-minute instance-wide
+ * authentication, 429 instance-wide pause until the later usable Retry-After/
+ * reset or a 60s fallback) never renew validation.
  *
  * Participant lifetimes: every refresh task runs inside the participating
  * request's prepare fiber. Cancelling one participant interrupts only that
