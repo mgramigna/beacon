@@ -70,7 +70,14 @@ const Resource = Schema.Struct({
 });
 const Envelope = Schema.Struct({
   data: Schema.Array(Schema.Unknown),
-  links: Schema.optionalKey(Schema.Struct({ next: Schema.optionalKey(Schema.NullOr(text)) })),
+  links: Schema.optionalKey(
+    Schema.Struct({
+      next: Schema.optionalKey(Schema.NullOr(text)),
+      first: Schema.optionalKey(Schema.Unknown),
+      last: Schema.optionalKey(Schema.Unknown),
+      prev: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
 });
 export const ProblemCode = Schema.Literals([
   "transport",
@@ -321,9 +328,50 @@ export const layer = Layer.effect(
           pages++;
           if ((yield* Clock.currentTimeMillis) >= deadline) return yield* problem("timeout");
           const next = envelope.links?.next;
-          if (next === null || (next === undefined && envelope.data.length === 0))
-            return result("complete");
-          if (next === undefined) return yield* problem("pagination");
+          if (next === null) return result("complete");
+          if (next === undefined) {
+            const links = envelope.links;
+            // MBTA's terminal offsets have first=0 and last=current. The wire
+            // serializer can omit nil next; absence alone is not terminal evidence.
+            const matchesPage = (value: unknown, offset: number): boolean => {
+              if (!Schema.is(text)(value)) return false;
+              try {
+                const candidate = new URL(value);
+                const expected = new URL(initial);
+                expected.searchParams.set("page[offset]", String(offset));
+                expected.searchParams.sort();
+                candidate.searchParams.sort();
+                return (
+                  candidate.origin === origin &&
+                  candidate.pathname === initial.pathname &&
+                  !candidate.username &&
+                  !candidate.password &&
+                  !candidate.hash &&
+                  candidate.search === expected.search
+                );
+              } catch {
+                return false;
+              }
+            };
+            const offset = (page - 1) * 500;
+            if (
+              matchesPage(links?.first, 0) &&
+              matchesPage(links?.last, offset) &&
+              (links?.prev === undefined ||
+                (offset === 0 ? links.prev === null : matchesPage(links.prev, offset - 500)))
+            )
+              return result("complete");
+            // Plain empty list rendering has no pagination metadata. Do not let
+            // an empty page override present but contradictory terminal links.
+            if (
+              envelope.data.length === 0 &&
+              links?.first === undefined &&
+              links?.last === undefined &&
+              links?.prev === undefined
+            )
+              return result("complete");
+            return yield* problem("pagination");
+          }
           const candidate = yield* Effect.try({
             try: () => new URL(next, url),
             catch: () => problem("pagination"),

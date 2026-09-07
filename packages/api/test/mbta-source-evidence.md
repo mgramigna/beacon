@@ -1,6 +1,10 @@
 # MBTA source fixture evidence
 
-The adapter tests are offline synthetic fixtures, not live compatibility evidence.
+The adapter tests run offline. Source records are synthetic, not recorded live
+fixtures. One regression combines a synthetic record with user-observed HTTP 200
+pagination metadata (one source record, identical `first`/`last` at offset 0,
+`next`/`prev` absent) from the configured prediction query. That metadata is live
+compatibility evidence only for the envelope shape, not for synthetic facts.
 The inspected MBTA checkout `/tmp/beacon-mbta/api` was clean at
 `06e58f51c24a45a5d25b436dbe1ca0f1886ae68f`.
 All paths below are relative to that pinned [source](https://github.com/mbta/api/tree/06e58f51c24a45a5d25b436dbe1ca0f1886ae68f).
@@ -26,7 +30,14 @@ All paths below are relative to that pinned [source](https://github.com/mbta/api
 - `apps/api_web/lib/api_web/api_controller_helpers.ex`: pagination links retain
   query parameters and replace `page[offset]`; plain list rendering can omit
   pagination links. `apps/state/lib/state/pagination.ex` and
-  `pagination/offsets.ex` describe null terminal next links.
+  `pagination/offsets.ex` produce **internal nil** terminal next offsets, with
+  `first=0` and `last=(page_count-1)*limit`; these are not a promise of JSON null.
+  `apps/api_web/lib/api_web/api_view_helpers.ex` passes rendering through
+  `JaSerializer.Builder.build` and `JaSerializer.Formatter.format`.
+  `mix.lock` pins MBTA's `ja_serializer` to
+  `efb1d4489809e31e4b54b4af9e85f0b3ceeb650b`. That dependency checkout is not
+  locally available, so its omission implementation was not inspected; the
+  user-observed envelope establishes wire omission. No dependency was fetched.
 - `docs/research/mbta-departure-semantics.md`: the three concrete service tuples
   and prior observed serializer example. This implementation makes no live calls.
 
@@ -43,8 +54,16 @@ establish adapter behavior only, not observed production behavior.
   appear in `uninterpreted`. No uncertainty/display/boarding classification occurs.
 - Limits are two pages, 500 records **per page**, and 1 MiB streamed bytes per
   page. Record diagnostics retain at most 32 entries plus a terminal problem.
-- A null next link establishes termination. Missing next links are accepted only
-  for zero-record pages; missing links on nonempty pages cannot prove completion.
+- A null next link continues to establish termination. An omitted next also
+  establishes termination when `first` matches the initial offset-0 request and
+  `last` matches the current page. Both must be absolute, same-origin/path URLs
+  with the exact lookup filters, limit and expected offset (query ordering and
+  encoding are normalized), no credentials, fragments, extra or duplicate query
+  parameters. Present `prev` must agree with the current offset. Missing links
+  alone on nonempty pages remain incomplete; plain zero-record responses without
+  pagination evidence remain complete. Present malformed/conflicting terminal
+  evidence cannot be overridden by an empty or short page. The second-page and
+  adversarial metadata variants are synthetic, not additional live observations.
 - `MBTA_API_KEY` is required via `Config.redacted`; empty, whitespace and
   non-header-safe values fail with a value-free configuration error. As with other
   Effect string config, providers may stringify scalar values. This validates

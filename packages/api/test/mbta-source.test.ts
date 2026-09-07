@@ -284,6 +284,7 @@ for (const [name, body, coverage, count] of [
   ["all unusable", page([null]), "complete", 1],
   ["unreadable envelope", { data: null }, "failed", 0],
   ["nonempty missing links", { data: [record()] }, "incomplete", 1],
+  ["nonempty empty links", { data: [record()], links: {} }, "incomplete", 1],
 ] as const) {
   it.effect(name, () =>
     Effect.gen(function* () {
@@ -291,6 +292,143 @@ for (const [name, body, coverage, count] of [
       expect(result.coverage).toBe(coverage);
       expect(result.sourceRecords).toBe(count);
     }).pipe(Effect.provide(serve(body))),
+  );
+}
+
+// User-observed HTTP 200 links only; the source record remains synthetic.
+const observedTerminalUrl =
+  "https://api-v3.mbta.com/predictions?filter[direction_id]=1&filter[revenue]=REVENUE%2CNON_REVENUE&filter[route]=Green-B&filter[stop]=70120&page[limit]=500&page[offset]=0";
+it.effect("completes user-observed omitted-next terminal links with a synthetic fact", () =>
+  Effect.gen(function* () {
+    const result = yield* get;
+    expect(result.facts).toHaveLength(1);
+    expect(result.sourceRecords).toBe(1);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.coverage).toBe("complete");
+  }).pipe(
+    Effect.provide(
+      serve({ data: [record()], links: { first: observedTerminalUrl, last: observedTerminalUrl } }),
+    ),
+  ),
+);
+
+for (const count of [0, 1, 500]) {
+  it.effect(`completes an omitted-next second page with ${count} synthetic records`, () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const result = yield* get;
+      expect(calls).toBe(2);
+      expect(result.coverage).toBe("complete");
+      expect(result.sourceRecords).toBe(1 + count);
+      expect(result.facts).toHaveLength(1 + count);
+      expect(result.diagnostics).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        fixture((request, url) => {
+          calls++;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              response(
+                calls === 1
+                  ? page([record()], nextUrl(url))
+                  : {
+                      data: Array.from({ length: count }, () => record()),
+                      links: { first: nextUrl(url, 0), last: url.href, prev: nextUrl(url, 0) },
+                    },
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  });
+}
+
+for (const links of [
+  { first: observedTerminalUrl, last: observedTerminalUrl },
+  { first: observedTerminalUrl, last: nextUrl(new URL(observedTerminalUrl), 1000) },
+  { first: observedTerminalUrl, last: nextUrl(new URL(observedTerminalUrl)), prev: null },
+]) {
+  it.effect("retains both pages when omitted-next second-page metadata conflicts", () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const result = yield* get;
+      expect(calls).toBe(2);
+      expect(result.coverage).toBe("incomplete");
+      expect(result.facts).toHaveLength(2);
+      expect(result.diagnostics.at(-1)?.code).toBe("pagination");
+    }).pipe(
+      Effect.provide(
+        fixture((request, url) => {
+          calls++;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              response(calls === 1 ? page([record()], nextUrl(url)) : { data: [record()], links }),
+            ),
+          );
+        }),
+      ),
+    );
+  });
+}
+
+const unsafeTerminalUrls = [
+  "not a URL",
+  observedTerminalUrl.replace("api-v3.mbta.com", "evil.example"),
+  observedTerminalUrl.replace("https:", "http:"),
+  observedTerminalUrl.replace("/predictions?", "/schedules?"),
+  observedTerminalUrl.replace("70120", "70121"),
+  observedTerminalUrl.replace("REVENUE%2CNON_REVENUE", "REVENUE"),
+  observedTerminalUrl.replace("page[limit]=500", "page[limit]=1"),
+  observedTerminalUrl.replace("page[offset]=0", "page[offset]=500"),
+  observedTerminalUrl.replace("page[offset]=0", "page[offset]=00"),
+  `${observedTerminalUrl}&filter[stop]=70120`,
+  `${observedTerminalUrl}&api_key=${key}`,
+  `${observedTerminalUrl}#${key}`,
+  observedTerminalUrl.replace("https://", `https://${key}@`),
+];
+for (const field of ["first", "last"] as const) {
+  for (const value of [undefined, null, 12, {}, ...unsafeTerminalUrls]) {
+    it.effect(
+      `rejects malformed/unsafe omitted-next ${field} evidence ${JSON.stringify(value)}`,
+      () =>
+        Effect.gen(function* () {
+          for (const data of [[], [record()]]) {
+            const result = yield* get.pipe(
+              Effect.provide(
+                serve({
+                  data,
+                  links: { first: observedTerminalUrl, last: observedTerminalUrl, [field]: value },
+                }),
+              ),
+            );
+            expect(result.coverage).toBe("incomplete");
+            expect(result.sourceRecords).toBe(data.length);
+            expect(result.facts).toHaveLength(data.length);
+            expect(result.diagnostics.at(-1)?.code).toBe("pagination");
+            expect(JSON.stringify(result.diagnostics)).not.toContain(key);
+          }
+        }),
+    );
+  }
+}
+for (const prev of [observedTerminalUrl, "invalid", 1]) {
+  it.effect("rejects conflicting previous-page evidence on omitted-next first page", () =>
+    Effect.gen(function* () {
+      const result = yield* get;
+      expect(result.coverage).toBe("incomplete");
+      expect(result.facts).toHaveLength(1);
+      expect(result.diagnostics.at(-1)?.code).toBe("pagination");
+    }).pipe(
+      Effect.provide(
+        serve({
+          data: [record()],
+          links: { first: observedTerminalUrl, last: observedTerminalUrl, prev },
+        }),
+      ),
+    ),
   );
 }
 
