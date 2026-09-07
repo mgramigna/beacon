@@ -294,6 +294,75 @@ for (const status of ["CANCELLED", "SKIPPED"] as const) {
   );
 }
 
+for (const status of ["CANCELLED", "SKIPPED"] as const) {
+  for (const reverse of [false, true]) {
+    it.effect(`${status} wins over positive siblings in either order (${reverse})`, () =>
+      Effect.gen(function* () {
+        const records: Prediction[] = [
+          { trip: "trip-65", at: referenceAt + 300 },
+          {
+            trip: "trip-65",
+            at: referenceAt + 300,
+            attributes: {
+              schedule_relationship: status,
+              departure_time: null,
+              arrival_time: null,
+            },
+          },
+        ];
+        const body = yield* snapshotWith(reverse ? records.reverse() : records, [
+          { trip: "trip-65", at: referenceAt + 600 },
+          { trip: "trip-b", at: referenceAt + 900 },
+        ]);
+        const result = service(body, "65_inbound");
+        expect(result.departures.map((d) => d.departureAt)).toEqual([referenceAt + 900]);
+      }),
+    );
+  }
+}
+
+for (const offsets of [
+  [300, 600, 300],
+  [600, 300, 600],
+]) {
+  it.effect(
+    `conflicting prediction siblings cannot retain the first positive: ${offsets.join("/")}`,
+    () =>
+      Effect.gen(function* () {
+        const body = yield* snapshotWith(
+          offsets.map((offset) => ({ trip: "trip-65", at: referenceAt + offset })),
+          [],
+        );
+        const result = service(body, "65_inbound");
+        expect(result.departures).toEqual([]);
+        expect(result.state).toBe("unavailable");
+        expect(result.reasons).toContain("invalid_records");
+      }),
+  );
+}
+
+for (const offsets of [
+  [300, 600, 300],
+  [600, 300, 600],
+  [300, 300, 600],
+  [600, 600, 300],
+]) {
+  it.effect(`conflicting timetable duplicates stay omitted: ${offsets.join("/")}`, () =>
+    Effect.gen(function* () {
+      const body = yield* snapshotWith(
+        [],
+        [
+          ...offsets.map((offset) => ({ trip: "trip-65", at: referenceAt + offset })),
+          { trip: "trip-b", at: referenceAt + 900 },
+        ],
+      );
+      const result = service(body, "65_inbound");
+      expect(result.departures.map((d) => d.departureAt)).toEqual([referenceAt + 900]);
+      expect(result.reasons).toContain("invalid_records");
+    }),
+  );
+}
+
 it.effect("explicit NO_DATA permits the scheduled fallback", () =>
   Effect.gen(function* () {
     const body = yield* snapshotWith(
@@ -462,7 +531,18 @@ it.effect("no_pickup timetable events remain excluded even with an established p
       ],
     );
     const result = service(body, "65_inbound");
-    expect(result.departures.map((d) => d.source)).toEqual(["predicted"]);
+    expect(result.departures).toEqual([]);
+    expect(result.state).toBe("empty");
+  }),
+);
+
+it.effect("an arrival-only timetable row can still have a boarding prediction", () =>
+  Effect.gen(function* () {
+    const body = yield* snapshotWith(
+      [{ trip: "trip-65", at: referenceAt + 300 }],
+      [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_time: null } }],
+    );
+    expect(service(body, "65_inbound").departures.map((d) => d.source)).toEqual(["predicted"]);
   }),
 );
 

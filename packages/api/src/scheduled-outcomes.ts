@@ -76,12 +76,28 @@ interface Generation {
   /** A due refresh failed after validation: the data is still eligible but stale. */
   readonly stale: boolean;
 }
+interface PredictionGeneration extends Generation {
+  /** Instance-local traversal order, independent of clock resolution. */
+  readonly revision: number;
+}
+interface PredictionTraversal {
+  readonly lookup: MbtaSource.Lookup;
+  readonly revision: number;
+}
+interface RetainedExclusion {
+  readonly kind: "cancelled" | "skipped";
+  readonly revision: number;
+}
+interface DepartureEvidence {
+  readonly departureAt: number;
+  readonly revision: number;
+}
 interface PredictionScope {
-  generation?: Generation;
+  generation?: PredictionGeneration;
   /** Last completed-but-unsuccessful prediction traversal. Bounded negative
    * evidence (a resolvable CANCELLED/SKIPPED) may be retained from it; positive
    * facts never escape an unsuccessful traversal. */
-  truncated?: MbtaSource.Lookup;
+  truncated?: PredictionTraversal;
 }
 interface TimetableScope {
   generation?: Generation;
@@ -89,16 +105,15 @@ interface TimetableScope {
 
 /** Retention plan computed purely by select and applied by commit. */
 interface ServicePlan {
-  /** Retained exclusion/protection keys an eligible explicit positive reinstated. */
-  readonly reinstate: Set<string>;
+  /** Exclusion keys and source revisions eligible explicit positives reinstated. */
+  readonly reinstate: Map<string, number>;
   /** Identified CANCELLED/SKIPPED exclusions to retain across responses. */
-  readonly retained: Map<string, "cancelled" | "skipped">;
-  /** Past-prediction protection windows (key -> until, Unix seconds). */
-  readonly protect: Map<string, number>;
+  readonly retained: Map<string, RetainedExclusion>;
+  /** Established departure evidence, retained even before the departure passes. */
+  readonly departures: Map<string, DepartureEvidence>;
 }
 interface Plan {
-  /** The final reference instant of the selecting request. */
-  readonly referenceAt: number;
+  /** Supported dates at the selecting request's final reference instant. */
   readonly supportedDays: ReadonlyArray<ServiceDay>;
   readonly perService: Map<MbtaSource.FixedService, ServicePlan>;
 }
@@ -142,8 +157,8 @@ interface Plan {
  * instance's suppression evidence is expected to win in any deployment, and
  * multi-instance suppression is out of scope. Independent per-service
  * available/empty/unavailable outcomes are preserved within every response.
- * Incomplete live development mode stays disabled: only the offline fixture
- * composition is wired for local serving.
+ * Live composition still uses the unresolved V3 evidence gate; dated prediction
+ * scenarios remain explicitly synthetic.
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -231,6 +246,7 @@ export const layer = Layer.effectContext(
     // Instance-local state: one set of scopes per layer build, not per request
     // and not process-global. Complete source generations, identity evidence and
     // retained exclusions stay conceptually separate.
+    let predictionRevision = 0;
     const predictionScopes = new Map<
       MbtaSource.FixedService,
       SynchronizedRef.SynchronizedRef<PredictionScope>
@@ -247,12 +263,13 @@ export const layer = Layer.effectContext(
     };
     /** Identified exclusions retained across responses, keyed by full event
      * identity (service day + trip + stop + sequence). */
-    const exclusions = new Map<string, "cancelled" | "skipped">();
-    /** Past-prediction protection is kept separately from response replacement:
-     * a departure observed in the past must not reappear at its later timetable
-     * time after prediction expiry or successful emptiness. Bounded: each entry
-     * expires once its own display horizon has passed. */
-    const pastProtected = new Map<string, number>();
+    const exclusions = new Map<string, RetainedExclusion>();
+    /** Keep established departure times independently of source replacement.
+     * They activate protection when past, even if no request saw the prediction
+     * in the past before it disappeared. Future expired predictions still allow
+     * schedules. Retention ends only at supported-date cleanup: an outage can
+     * hide the later timetable longer than any departure display horizon. */
+    const departureEvidence = new Map<string, DepartureEvidence>();
     const eventDay = (key: string): string => JSON.parse(key)[0] as string;
 
     const predictionDue = (ref: SynchronizedRef.SynchronizedRef<PredictionScope>, nowS: number) => {
@@ -358,6 +375,7 @@ export const layer = Layer.effectContext(
               cooldownSeconds: applied.cooldownSeconds,
             });
             const validatedAt = Math.floor(nowS);
+            const revision = ++predictionRevision;
             if (lookup.coverage === "complete") {
               // A complete successful generation — including a complete empty —
               // replaces prior source data atomically.
@@ -366,6 +384,7 @@ export const layer = Layer.effectContext(
                 {
                   generation: {
                     lookup,
+                    revision,
                     validatedAt,
                     invalidRecords: observed.invalidRecords,
                     stale: false,
@@ -377,7 +396,7 @@ export const layer = Layer.effectContext(
             // Failure/incomplete traversal retains eligible old data without
             // validation renewal. A retained prediction generation becomes stale.
             const retained = generation === undefined ? undefined : { ...generation, stale: true };
-            return [undefined, { generation: retained, truncated: lookup }] as const;
+            return [undefined, { generation: retained, truncated: { lookup, revision } }] as const;
           }),
       );
     };
@@ -553,7 +572,6 @@ export const layer = Layer.effectContext(
           select: (referenceAt: number) => {
             const supported = daysAt(referenceAt);
             const plan: Plan = {
-              referenceAt,
               supportedDays: supported,
               perService: new Map(),
             };
@@ -562,9 +580,9 @@ export const layer = Layer.effectContext(
                 predictionScopes.get(service)!,
               );
               const servicePlan: ServicePlan = {
-                reinstate: new Set(),
+                reinstate: new Map(),
                 retained: new Map(),
-                protect: new Map(),
+                departures: new Map(),
               };
               plan.perService.set(service, servicePlan);
               return selectService({
@@ -581,7 +599,7 @@ export const layer = Layer.effectContext(
                 evidence,
                 plan: servicePlan,
                 retainedExclusions: exclusions,
-                pastProtected,
+                departureEvidence,
               });
             };
             const outcomes = {
@@ -600,14 +618,20 @@ export const layer = Layer.effectContext(
               buffer.plan = undefined;
               const supported = current.supportedDays;
               for (const servicePlan of current.perService.values()) {
-                for (const key of servicePlan.reinstate) {
-                  exclusions.delete(key);
-                  pastProtected.delete(key);
+                for (const [key, revision] of servicePlan.reinstate) {
+                  const retained = exclusions.get(key);
+                  if (retained !== undefined && revision > retained.revision)
+                    exclusions.delete(key);
                 }
-                for (const [key, kind] of servicePlan.retained) exclusions.set(key, kind);
-                for (const [key, until] of servicePlan.protect) {
-                  const existing = pastProtected.get(key);
-                  pastProtected.set(key, Math.max(existing ?? until, until));
+                for (const [key, retained] of servicePlan.retained) {
+                  const existing = exclusions.get(key);
+                  if (existing === undefined || retained.revision >= existing.revision)
+                    exclusions.set(key, retained);
+                }
+                for (const [key, departure] of servicePlan.departures) {
+                  const existing = departureEvidence.get(key);
+                  if (existing === undefined || departure.revision > existing.revision)
+                    departureEvidence.set(key, departure);
                 }
               }
               // Supported-date cleanup at the final reference instant: remove
@@ -615,10 +639,8 @@ export const layer = Layer.effectContext(
               const keepDay = new Set<string>(supported);
               const keep = (key: string) => keepDay.has(eventDay(key));
               for (const key of exclusions.keys()) if (!keep(key)) exclusions.delete(key);
-              for (const key of pastProtected.keys()) {
-                if (!keep(key) || current.referenceAt >= pastProtected.get(key)!)
-                  pastProtected.delete(key);
-              }
+              for (const key of departureEvidence.keys())
+                if (!keep(key)) departureEvidence.delete(key);
               for (const [key] of timetableScopes) {
                 const day = key.slice(key.indexOf("|") + 1);
                 if (!keepDay.has(day)) timetableScopes.delete(key);
@@ -643,16 +665,16 @@ export const layer = Layer.effectContext(
 
 function selectService(input: {
   service: MbtaSource.FixedService;
-  prediction?: Generation;
-  truncated?: MbtaSource.Lookup;
+  prediction?: PredictionGeneration;
+  truncated?: PredictionTraversal;
   hintInvalid: boolean;
   timetableAt: (day: ServiceDay) => Generation | undefined;
   supported: ReadonlyArray<ServiceDay>;
   referenceAt: number;
   evidence: IdentityEvidence.Interface;
   plan: ServicePlan;
-  retainedExclusions: Map<string, "cancelled" | "skipped">;
-  pastProtected: Map<string, number>;
+  retainedExclusions: Map<string, RetainedExclusion>;
+  departureEvidence: Map<string, DepartureEvidence>;
 }): ServiceOutcome {
   const {
     service,
@@ -693,6 +715,10 @@ function selectService(input: {
       keyless: string;
     }
   >();
+  // A boarding restriction is independent of timestamp usability and cannot
+  // be overridden by a prediction or a duplicate timetable row.
+  const noPickup = new Set<string>();
+  const conflictedTimetables = new Set<string>();
   const candidateDays = new Map<string, ServiceDay[]>();
   const addCandidate = (key: string, day: ServiceDay) => {
     const list = candidateDays.get(key);
@@ -737,11 +763,15 @@ function selectService(input: {
       addCandidate(keyless, day);
       const departureAt =
         attributes.departure_time == null ? null : parse(attributes.departure_time);
-      const selectable = departureAt !== null && attributes.pickup_type !== 1;
+      if (attributes.pickup_type === 1) noPickup.add(key);
+      const selectable = departureAt !== null;
+      if (conflictedTimetables.has(key)) continue;
       const previous = events.get(key);
       if (previous !== undefined && previous.departureAt !== departureAt) {
-        // Distinct sources disagree about the same event identity: unusable.
+        // Keep a tombstone: a later duplicate cannot reinsert a rejected event.
         events.delete(key);
+        conflictedTimetables.add(key);
+        reasons.add("invalid_records");
         timetableDegraded = true;
         continue;
       }
@@ -761,8 +791,9 @@ function selectService(input: {
   // retained past-departure protection and response-local exclusions. An
   // eligible explicit positive in this response reinstates the event.
   const suppressed = new Map<string, "cancelled" | "skipped" | "past">();
-  for (const [key, kind] of input.retainedExclusions) suppressed.set(key, kind);
-  for (const [key] of input.pastProtected) suppressed.set(key, "past");
+  for (const [key, retained] of input.retainedExclusions) suppressed.set(key, retained.kind);
+  for (const [key, departure] of input.departureEvidence)
+    if (departure.departureAt < referenceAt) suppressed.set(key, "past");
 
   // Established prediction events. Live V3 predictions stay unresolved; a
   // resolved day requires explicit evidence, never candidate-count inference.
@@ -774,7 +805,7 @@ function selectService(input: {
     status: string | null;
     uncertainty: number | null;
   }
-  const seen = new Map<string, string>();
+  const groupedPredictions = new Map<string, MbtaSource.Fact[]>();
   const predictions = new Map<string, Prediction>();
 
   const conflictedPredictions = new Set<string>();
@@ -795,7 +826,7 @@ function selectService(input: {
     if (previous === undefined || (!previous.persistent && persistent))
       exclusions.set(key, { kind, persistent });
   };
-  const processPredictionFact = (fact: MbtaSource.Fact): void => {
+  const collectPredictionFact = (fact: MbtaSource.Fact, revision: number): void => {
     // Unknown semantic evidence or failed scope matching stays unknown, never
     // reinterpreted as known eligibility.
     if (!fact.scopeMatches || fact.uninterpreted.length > 0) {
@@ -810,17 +841,6 @@ function selectService(input: {
     const keyless = daylessKey(trip, stop, stopSequence);
     const a = fact.source.attributes;
     const status = a.schedule_relationship ?? null;
-    const departureAt = a.departure_time == null ? null : parse(a.departure_time);
-    const arrivalAt = a.arrival_time == null ? null : parse(a.arrival_time);
-    const signature = JSON.stringify([status, departureAt, arrivalAt, a.departure_uncertainty]);
-    const previous = seen.get(keyless);
-    if (previous === undefined) seen.set(keyless, signature);
-    else if (previous !== signature) {
-      conflictedPredictions.add(keyless);
-      unresolvedPredictions++;
-      return;
-    }
-    if (conflictedPredictions.has(keyless)) return;
     const request: IdentityEvidence.Request = {
       candidateDays: candidateDays.get(keyless) ?? [],
       referenceAt,
@@ -839,9 +859,22 @@ function selectService(input: {
       // response and is retained as persistent exclusion semantics.
       exclude(key, status === "CANCELLED" ? "cancelled" : "skipped", true);
       suppressed.set(key, status === "CANCELLED" ? "cancelled" : "skipped");
-      input.plan.retained.set(key, status === "CANCELLED" ? "cancelled" : "skipped");
+      input.plan.retained.set(key, {
+        kind: status === "CANCELLED" ? "cancelled" : "skipped",
+        revision,
+      });
       return;
     }
+    const group = groupedPredictions.get(key);
+    if (group === undefined) groupedPredictions.set(key, [fact]);
+    else group.push(fact);
+  };
+
+  const processPredictionFact = (key: string, fact: MbtaSource.Fact, revision: number): void => {
+    const a = fact.source.attributes;
+    const status = a.schedule_relationship ?? null;
+    const departureAt = a.departure_time == null ? null : parse(a.departure_time);
+    const arrivalAt = a.arrival_time == null ? null : parse(a.arrival_time);
     if (status === "NO_DATA") {
       // Explicit NO_DATA permits otherwise eligible scheduled fallback.
       return;
@@ -876,32 +909,34 @@ function selectService(input: {
       // non-null values exclude the prediction but permit the schedule.
       return;
     }
+    // Only a newer complete generation can reinstate an identified exclusion.
+    // A retained positive predating a partial cancellation is not new evidence.
+    const retained = input.retainedExclusions.get(key);
+    if (retained !== undefined && revision <= retained.revision) return;
+    const previous = input.departureEvidence.get(key);
+    if (previous !== undefined && revision < previous.revision) return;
+    // Observe all eligible identified departures, not just the displayed top
+    // three. Successful omission/expiry cannot erase a time witnessed earlier.
+    input.plan.departures.set(key, { departureAt, revision });
     if (departureAt < referenceAt) {
-      // Past-prediction protection: a past prediction must not reappear at its
-      // later scheduled time within this response or after expiry. The window
-      // is bounded by the departure's own display horizon and extended while
-      // the later timetable time is still observed.
       exclude(key, "past_prediction", false);
-      input.plan.protect.set(
-        key,
-        Math.max(departureAt + horizon, input.plan.protect.get(key) ?? 0),
-      );
       return;
     }
-    // An eligible explicit positive reinstates retained suppression of this event.
     if (suppressed.delete(key)) {
-      input.plan.reinstate.add(key);
+      input.plan.reinstate.set(key, revision);
     }
     predictions.set(key, { departureAt, arrivalAt, source, flags, status, uncertainty });
   };
 
   if (predictionComplete && predictionGeneration !== undefined) {
-    for (const fact of predictionGeneration.lookup.facts) processPredictionFact(fact);
-  } else if (truncated !== undefined) {
+    for (const fact of predictionGeneration.lookup.facts)
+      collectPredictionFact(fact, predictionGeneration.revision);
+  }
+  if (truncated !== undefined) {
     // Independently proven partial negative evidence from an unsuccessful
     // traversal may add an exclusion; partial positive evidence neither
     // reinstates nor becomes a complete generation.
-    for (const fact of truncated.facts) {
+    for (const fact of truncated.lookup.facts) {
       if (
         fact.scopeMatches &&
         fact.uninterpreted.length === 0 &&
@@ -911,9 +946,33 @@ function selectService(input: {
         (fact.source.attributes.schedule_relationship === "CANCELLED" ||
           fact.source.attributes.schedule_relationship === "SKIPPED")
       ) {
-        processPredictionFact(fact);
+        collectPredictionFact(fact, truncated.revision);
       }
     }
+  }
+  // Reconcile the whole dated event before selection. Explicit negatives win
+  // independent of page/record order; contradictory positives cannot keep the
+  // first timestamp or reinsert it through a later duplicate.
+  for (const [key, facts] of groupedPredictions) {
+    if (exclusions.has(key) || noPickup.has(key)) continue;
+    const signatures = new Set(
+      facts.map((fact) => {
+        const a = fact.source.attributes;
+        return JSON.stringify([
+          a.schedule_relationship ?? null,
+          a.departure_time == null ? null : parse(a.departure_time),
+          a.arrival_time == null ? null : parse(a.arrival_time),
+          a.departure_uncertainty ?? null,
+        ]);
+      }),
+    );
+    if (signatures.size > 1) {
+      conflictedPredictions.add(key);
+      continue;
+    }
+    const fact = facts[0];
+    if (fact !== undefined && predictionGeneration !== undefined)
+      processPredictionFact(key, fact, predictionGeneration.revision);
   }
 
   const degraded =
@@ -937,17 +996,10 @@ function selectService(input: {
 
   const candidates: Array<{ key: string; departure: Departure }> = [];
   for (const [key, event] of events) {
-    if (suppressed.has(key) || exclusions.has(key)) continue;
-    // Past-departure protection tracks the later timetable time's own window.
-    const protectedUntil = input.pastProtected.get(key);
-    if (protectedUntil !== undefined && event.departureAt !== null)
-      input.plan.protect.set(
-        key,
-        Math.max(event.departureAt + horizon, input.plan.protect.get(key) ?? 0),
-      );
+    if (noPickup.has(key) || suppressed.has(key) || exclusions.has(key)) continue;
     const chosen = predictions.get(key);
-    // Without an established prediction, explicit no-pickup and arrival-only
-    // timetable rows remain excluded.
+    // An arrival-only timetable needs an established boarding prediction;
+    // explicit no-pickup was excluded independently above.
     if (!chosen && !event.selectable) continue;
     // A resolved prediction dates this trip/stop/sequence event; timetable rows
     // for the same key on other days are not additional simultaneous events.
@@ -975,7 +1027,8 @@ function selectService(input: {
   }
   // Resolved predictions whose matching timetable event is absent (ADDED/no match).
   for (const [key, chosen] of predictions) {
-    if (exclusions.has(key) || events.has(key)) continue;
+    if (noPickup.has(key) || suppressed.has(key) || exclusions.has(key) || events.has(key))
+      continue;
     const departure: Departure = {
       departureAt: chosen.departureAt,
       source: chosen.source,

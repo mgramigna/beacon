@@ -1,4 +1,16 @@
-import { Clock, Config, Context, Effect, Layer, Redacted, Schema, Scope, Stream } from "effect";
+import {
+  Cache,
+  Clock,
+  Config,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
 
 export const FixedService = Schema.Literals(["green_b_inbound", "green_b_outbound", "65_inbound"]);
@@ -197,9 +209,18 @@ const make = (key: string) =>
   Effect.gen(function* () {
     if (!key.trim() || !/^[\x21-\x7e]+$/.test(key)) return yield* new ConfigurationError();
     const client = HttpClient.withScope(yield* HttpClient.HttpClient);
-    /** Instance-local page representation cache, keyed by canonical request URL
-     * (endpoint, filters, explicit service day and pagination parameters). */
-    const pageCache = new Map<string, CachedPage>();
+    /** Instance-local representation storage, not a transport lookup cache.
+     * 12 active scopes (3 predictions + 3 services × 3 timetable days) × 2 pages
+     * fit. LRU eviction bounds retained bodies to 24 × maxBytes (24 MiB UTF-8,
+     * at most 48 MiB UTF-16 payload, excluding object overhead). Dated URLs
+     * cannot accumulate forever. Reads never fetch: eviction means the next
+     * request is unconditional, not that a validator survives without its body.
+     * Keys include endpoint, filters, explicit service day and pagination. */
+    const pageCache = yield* Cache.make({
+      capacity: 24,
+      lookup: (_href: string): Effect.Effect<CachedPage> =>
+        Effect.die("Page representations must be explicitly committed"),
+    });
     const lookup = Effect.fn("MbtaSource.lookup")(function* (
       service: FixedService,
       day: ServiceDay | undefined,
@@ -265,7 +286,7 @@ const make = (key: string) =>
           Effect.scoped(
             Effect.gen(function* () {
               const problem = (code: typeof ProblemCode.Type) => new Problem({ code, page });
-              const cached = pageCache.get(url.href);
+              const cached = Option.getOrUndefined(yield* Cache.getOption(pageCache, url.href));
               const conditional =
                 cached !== undefined &&
                 cached.version === apiVersion &&
@@ -509,7 +530,9 @@ const make = (key: string) =>
       // partially revalidated cache behind, and pages revalidated with a 304 keep
       // their existing cached representation untouched.
       if (outcome.coverage === "complete")
-        for (const [href, entry] of staged) pageCache.set(href, entry);
+        yield* Effect.forEach(staged, ([href, entry]) => Cache.set(pageCache, href, entry), {
+          discard: true,
+        }).pipe(Effect.uninterruptible);
       return outcome;
     });
     return Service.of({

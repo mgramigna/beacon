@@ -914,6 +914,62 @@ it.effect("revalidates a cached page with If-Modified-Since and accepts a matchi
   );
 });
 
+it.effect("evicts old dated page bodies while retaining recent conditional chains", () => {
+  const seen: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const source = yield* MbtaSource.Service;
+    const lookup = (date: number) =>
+      source.timetable(
+        "green_b_inbound",
+        MbtaSource.ServiceDay.make(`2026-09-${String(date).padStart(2, "0")}`),
+        10000,
+      );
+    // Twelve two-page scopes fit; a thirteenth dated scope must evict old bodies.
+    for (let date = 1; date <= 12; date++) {
+      expect((yield* lookup(date)).coverage).toBe("complete");
+    }
+    expect(seen).toEqual(Array.from({ length: 24 }, () => undefined));
+    for (let date = 1; date <= 12; date++) {
+      const cached = yield* lookup(date);
+      expect(cached.coverage).toBe("complete");
+      expect(cached.metadata.map((m) => m.status)).toEqual([304, 304]);
+    }
+    expect((yield* lookup(13)).coverage).toBe("complete");
+    const recent = yield* lookup(12);
+    expect(recent.coverage).toBe("complete");
+    expect(recent.metadata.map((m) => m.status)).toEqual([304, 304]);
+    expect(recent.facts).toHaveLength(2);
+    const evicted = yield* lookup(1);
+    expect(evicted.coverage).toBe("complete");
+    expect(evicted.metadata.map((m) => m.status)).toEqual([200, 200]);
+    expect(seen.slice(-6)).toEqual([undefined, undefined, lm, lm, undefined, undefined]);
+    // The unconditional refill establishes exact representations again.
+    expect((yield* lookup(1)).metadata.map((m) => m.status)).toEqual([304, 304]);
+  }).pipe(
+    Effect.provide(
+      fixture((request, url) => {
+        const since = request.headers["if-modified-since"];
+        seen.push(since);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            since === lm
+              ? conditional304
+              : response(
+                  page(
+                    [record({}, "schedule")],
+                    url.searchParams.get("page[offset]") === "0" ? nextUrl(url) : null,
+                  ),
+                  200,
+                  { "last-modified": lm },
+                ),
+          ),
+        );
+      }),
+    ),
+  );
+});
+
 it.effect("does not condition requests on an unusable Last-Modified validator", () => {
   const seen: Array<string | undefined> = [];
   return Effect.gen(function* () {

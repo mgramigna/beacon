@@ -373,6 +373,70 @@ it.effect("partial negative evidence adds an exclusion; partial positive cannot 
   }),
 );
 
+for (const status of ["CANCELLED", "SKIPPED"]) {
+  it.effect(`partial ${status} beats a warm positive and persists until a fresh positive`, () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(referenceAt * 1000);
+      let phase: "positive" | "partial" | "failed" | "empty" = "positive";
+      const api = yield* client((request, url) => {
+        if (url.pathname !== "/predictions")
+          return reply(
+            request,
+            page(
+              url.searchParams.get("filter[date]") === today
+                ? [record(url, "trip-65", referenceAt + 600)]
+                : [],
+            ),
+          );
+        if (phase === "failed" || url.searchParams.get("page[offset]") === "500")
+          return reply(request, page(), 503);
+        if (phase === "empty") return reply(request, page());
+        if (phase === "positive")
+          return reply(request, page([record(url, "trip-65", referenceAt + 300)]));
+        const next = new URL(url);
+        next.searchParams.set("page[offset]", "500");
+        return reply(
+          request,
+          page(
+            [
+              record(url, "trip-65", referenceAt + 300, {
+                schedule_relationship: status,
+                departure_time: null,
+                arrival_time: null,
+              }),
+              // Partial positives may neither escape nor reinstate the event.
+              record(url, "trip-65", referenceAt + 900),
+            ],
+            next.href,
+          ),
+        );
+      });
+      const first = yield* api.snapshot.get();
+      expect(first.services["65_inbound"].departures[0]?.source).toBe("predicted");
+      phase = "partial";
+      yield* TestClock.adjust("30 seconds");
+      const partial = yield* api.snapshot.get();
+      expect(partial.services["65_inbound"].departures).toEqual([]);
+      // A later failure discards the partial traversal, but the still-eligible
+      // old positive is not new evidence and cannot undo the exclusion.
+      phase = "failed";
+      yield* TestClock.adjust("30 seconds");
+      const failed = yield* api.snapshot.get();
+      expect(failed.services["65_inbound"].departures).toEqual([]);
+      phase = "empty";
+      yield* TestClock.adjust("30 seconds");
+      const empty = yield* api.snapshot.get();
+      expect(empty.services["65_inbound"].departures).toEqual([]);
+      phase = "positive";
+      yield* TestClock.adjust("30 seconds");
+      const reinstated = yield* api.snapshot.get();
+      expect(
+        reinstated.services["65_inbound"].departures.map((d) => [d.departureAt, d.source]),
+      ).toEqual([[referenceAt + 300, "predicted"]]);
+    }),
+  );
+}
+
 it.effect("partial positive evidence from an incomplete traversal cannot reinstate", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
@@ -454,15 +518,15 @@ it.effect("a departure that passes between requests stays protected", () =>
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 5 }],
         [{ trip: "trip-65", at: referenceAt + 300 }],
-        (attempt) => (attempt === 3 ? { records: [] } : {}),
+        (attempt) => (attempt >= 2 ? { records: [] } : {}),
       ),
     );
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures.map((d) => d.departureAt)).toEqual([
       referenceAt + 5,
     ]);
-    // The predicted departure passed; the refresh still reports it past. Its
-    // later timetable time must not resurrect.
+    // The prediction passes and is omitted immediately on the next refresh.
+    // Replacing that generation must not discard established departure evidence.
     yield* TestClock.adjust(30_000);
     const passed = yield* api.snapshot.get();
     expect(passed.services["65_inbound"].departures).toEqual([]);
@@ -470,6 +534,108 @@ it.effect("a departure that passes between requests stays protected", () =>
     yield* TestClock.adjust(30_000);
     const omitted = yield* api.snapshot.get();
     expect(omitted.services["65_inbound"].departures).toEqual([]);
+  }),
+);
+
+it.effect(
+  "an expired future prediction permits fallback but protects once its departure passes",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(referenceAt * 1000);
+      const api = yield* client(
+        transportFor(
+          [{ trip: "trip-65", at: referenceAt + 300 }],
+          [{ trip: "trip-65", at: referenceAt + 600 }],
+          (attempt) => (attempt === 2 ? { status: 503 } : attempt >= 3 ? { records: [] } : {}),
+        ),
+      );
+      yield* api.snapshot.get();
+      yield* TestClock.adjust("121 seconds");
+      const expired = yield* api.snapshot.get();
+      expect(
+        expired.services["65_inbound"].departures.map((d) => [d.departureAt, d.source]),
+      ).toEqual([[referenceAt + 600, "scheduled"]]);
+      yield* TestClock.adjust("180 seconds");
+      const passed = yield* api.snapshot.get();
+      expect(passed.services["65_inbound"].departures).toEqual([]);
+    }),
+);
+
+it.effect("past protection covers a known later timetable beyond the prediction's horizon", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    const api = yield* client(
+      transportFor(
+        [{ trip: "trip-65", at: referenceAt + 5 }],
+        [{ trip: "trip-65", at: referenceAt + 7200 }],
+        (attempt) => (attempt >= 2 ? { records: [] } : {}),
+      ),
+    );
+    yield* api.snapshot.get();
+    yield* TestClock.adjust("5406 seconds");
+    const after = yield* api.snapshot.get();
+    expect(after.services["65_inbound"].departures).toEqual([]);
+  }),
+);
+
+it.effect("late timetable recovery cannot resurrect a departure forgotten during an outage", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    let initial = true;
+    let timetableRecovered = false;
+    const api = yield* client((request, url) => {
+      if (url.pathname === "/predictions")
+        return reply(request, page(initial ? [record(url, "trip-65", referenceAt + 5)] : []));
+      if (!timetableRecovered) return reply(request, page(), 503);
+      return reply(
+        request,
+        page(
+          url.searchParams.get("filter[date]") === today
+            ? [record(url, "trip-65", referenceAt + 7200)]
+            : [],
+        ),
+      );
+    });
+    const first = yield* api.snapshot.get();
+    expect(first.services["65_inbound"].departures[0]?.source).toBe("predicted");
+    initial = false;
+    yield* TestClock.adjust("5406 seconds");
+    const outage = yield* api.snapshot.get();
+    expect(outage.services["65_inbound"].departures).toEqual([]);
+    timetableRecovered = true;
+    yield* TestClock.adjust("30 seconds");
+    const recovered = yield* api.snapshot.get();
+    expect(recovered.services["65_inbound"].departures).toEqual([]);
+  }),
+);
+
+it.effect("a newer eligible prediction replaces the old departure's protection", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    const api = yield* client(
+      transportFor(
+        [{ trip: "trip-65", at: referenceAt + 5 }],
+        [{ trip: "trip-65", at: referenceAt + 600 }],
+        (attempt) =>
+          attempt === 2
+            ? { records: [{ trip: "trip-65", at: referenceAt + 300 }] }
+            : attempt >= 3
+              ? { records: [] }
+              : {},
+      ),
+    );
+    yield* api.snapshot.get();
+    yield* TestClock.adjust("30 seconds");
+    const updated = yield* api.snapshot.get();
+    expect(updated.services["65_inbound"].departures.map((d) => d.departureAt)).toEqual([
+      referenceAt + 300,
+    ]);
+    yield* TestClock.adjust("30 seconds");
+    const omitted = yield* api.snapshot.get();
+    expect(omitted.services["65_inbound"].departures.map((d) => d.source)).toEqual(["scheduled"]);
+    yield* TestClock.adjust("241 seconds");
+    const passed = yield* api.snapshot.get();
+    expect(passed.services["65_inbound"].departures).toEqual([]);
   }),
 );
 
