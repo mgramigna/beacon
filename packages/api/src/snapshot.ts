@@ -1,9 +1,13 @@
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
+import { RequestAllowance } from "./protection.ts";
 import { Snapshot, SnapshotUnavailable } from "./schema.ts";
 
 export interface Interface {
-  readonly get: () => Effect.Effect<Snapshot, SnapshotUnavailable>;
+  readonly get: () => Effect.Effect<
+    Snapshot,
+    SnapshotUnavailable | RequestAllowance.TooManyRequests
+  >;
 }
 
 export class Service extends Context.Service<Service, Interface>()("beacon/SnapshotService") {}
@@ -11,12 +15,16 @@ export class Service extends Context.Service<Service, Interface>()("beacon/Snaps
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const allowance = yield* RequestAllowance.Allowance;
     const outcomes = yield* NormalizedOutcomes.Service;
     const zone = yield* DateTime.zoneMakeNamedEffect("America/New_York").pipe(
       Effect.mapError(() => new SnapshotUnavailable()),
     );
     return Service.of({
       get: Effect.fn("SnapshotApplication.get")(function* () {
+        // Device authentication has already accepted the request; the instance-local
+        // allowance gates outcome acquisition before any transit work.
+        yield* allowance.take;
         const prepared = yield* outcomes.prepare();
         const now = yield* DateTime.now;
         const referenceAt = Math.floor(DateTime.toEpochMillis(now) / 1000);
@@ -47,6 +55,6 @@ export const layer = Layer.effect(
       }),
     });
   }),
-);
+).pipe(Layer.provide(RequestAllowance.layer));
 
 export * as SnapshotApplication from "./snapshot.ts";
