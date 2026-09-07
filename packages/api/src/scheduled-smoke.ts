@@ -5,6 +5,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi";
 import { createServer } from "node:http";
 import { DeviceAuth } from "./auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "./http.ts";
+import { IdentityEvidence } from "./identity-evidence.ts";
 import { MbtaSource } from "./mbta-source.ts";
 import { ScheduledOutcomes } from "./scheduled-outcomes.ts";
 import { SnapshotApplication } from "./snapshot.ts";
@@ -19,9 +20,12 @@ export const serveScheduledSmoke = (
 ) =>
   Effect.gen(function* () {
     const source = MbtaSource.layer.pipe(Layer.provide(transport));
-    const snapshot = SnapshotApplication.layer.pipe(
-      Layer.provide(ScheduledOutcomes.layer.pipe(Layer.provide(source))),
+    // Public V3 predictions carry no service-day proof; the evidence gate stays closed.
+    const outcomes = ScheduledOutcomes.layer.pipe(
+      Layer.provide(source),
+      Layer.provide(IdentityEvidence.v3Gate),
     );
+    const snapshot = SnapshotApplication.layer.pipe(Layer.provide(outcomes));
     const services = yield* Layer.build(Layer.merge(snapshot, DeviceAuth.layer));
     const application = HttpApiBuilder.layer(SnapshotApi).pipe(
       Layer.provide(SnapshotHandlersLive),

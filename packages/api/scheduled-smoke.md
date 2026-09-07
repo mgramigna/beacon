@@ -1,6 +1,6 @@
 # Experimental local scheduled snapshot smoke runner
 
-This is **not finished live mode**. Default `dev` and tests remain offline. This opt-in runner uses real MBTA V3 access, the scheduled-only outcomes layer, and the existing authenticated `/v1/snapshot` endpoint. No cache, coordinator, or retained evidence is added. Each authenticated request can make up to 24 upstream requests within the shared five-second budget. Use sparingly; do not expose or proxy this listener publicly.
+This is **not finished live mode**. Default `dev` and tests remain offline. This opt-in runner uses real MBTA V3 access, the scheduled/reconciled outcomes layer with the closed `IdentityEvidence.v3Gate` (ordinary live V3 predictions still carry no proven service day and remain omitted with `invalid_records`), and the existing authenticated `/v1/snapshot` endpoint. No cache, coordinator, or retained evidence is added. Each authenticated request can make up to 24 upstream requests within the shared five-second budget. Use sparingly; do not expose or proxy this listener publicly.
 
 From the repository root, with Node >=24 and dependencies installed:
 

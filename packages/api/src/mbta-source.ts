@@ -130,9 +130,16 @@ export interface Lookup {
   readonly diagnostics: ReadonlyArray<Problem>;
   readonly metadata: ReadonlyArray<Metadata>;
 }
-/** Optional, synchronous negative-evidence observer; never publishes partial positive facts. */
+/** Optional, synchronous negative-evidence observer; never publishes partial positive facts.
+ * Details distinguish record-level causes so upper layers can treat expected
+ * identity gaps (such as undated predictions) separately from unusable records. */
 export interface Observer {
-  readonly invalidRecords: () => void;
+  readonly invalidRecords: (detail: {
+    readonly malformed?: boolean;
+    readonly scopeMismatch?: boolean;
+    readonly uninterpreted?: boolean;
+    readonly unresolved?: ReadonlyArray<Fact["identity"]["unresolved"][number]>;
+  }) => void;
 }
 export interface Interface {
   /** Absolute Unix milliseconds; one deadline covers the entire lookup. */
@@ -182,10 +189,10 @@ export const layer = Layer.effect(
       observer?: Observer,
     ) {
       let invalidObserved = false;
-      const observeInvalid = () => {
+      const observeInvalid: Observer["invalidRecords"] = (detail) => {
         if (!invalidObserved) {
           invalidObserved = true;
-          observer?.invalidRecords();
+          observer?.invalidRecords(detail);
         }
       };
       const facts: Fact[] = [];
@@ -303,7 +310,7 @@ export const layer = Layer.effect(
             const decoded = yield* Schema.decodeUnknownEffect(Resource)(raw).pipe(Effect.result);
             if (decoded._tag === "Failure") {
               malformedRecords++;
-              observeInvalid();
+              observeInvalid({ malformed: true });
               if (diagnostics.length < 32)
                 diagnostics.push(new Problem({ code: "record", page, record: index }));
               continue;
@@ -318,6 +325,7 @@ export const layer = Layer.effect(
               source.relationships.route?.data?.id === scope.route &&
               stop === scope.stop &&
               a.direction_id === scope.direction;
+            if (!scopeMatches) observeInvalid({ scopeMismatch: true });
             if (!scopeMatches) {
               scopeMismatches++;
               if (diagnostics.length < 32)
@@ -336,8 +344,11 @@ export const layer = Layer.effect(
                   !semanticValues[field].includes(value),
               )
               .map(([field]) => field);
-            if (!scopeMatches || unresolved.length > 0 || uninterpreted.length > 0)
-              observeInvalid();
+            if (unresolved.length > 0 || uninterpreted.length > 0)
+              observeInvalid({
+                ...(unresolved.length > 0 ? { unresolved } : {}),
+                ...(uninterpreted.length > 0 ? { uninterpreted: true } : {}),
+              });
             facts.push({
               source,
               scopeMatches,

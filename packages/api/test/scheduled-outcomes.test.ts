@@ -9,6 +9,7 @@ import {
 } from "effect/unstable/http";
 import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
 import { DeviceAuth } from "../src/auth.ts";
+import { IdentityEvidence } from "../src/identity-evidence.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { MbtaSource } from "../src/mbta-source.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
@@ -27,6 +28,7 @@ const outcomes = (transport: Transport) =>
   ScheduledOutcomes.layer.pipe(
     Layer.provide(MbtaSource.layer),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))),
+    Layer.provide(IdentityEvidence.v3Gate),
     Layer.provide(config),
   );
 const client = (credential = key) =>
