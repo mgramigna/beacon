@@ -1,4 +1,5 @@
 export * from "./schema.ts";
+export { MbtaSource } from "./mbta-source.ts";
 export { NormalizedOutcomes } from "./normalized-outcomes.ts";
 export { SnapshotApplication } from "./snapshot.ts";
 export { DeviceAuth } from "./auth.ts";

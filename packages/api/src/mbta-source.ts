@@ -1,0 +1,380 @@
+import { Clock, Config, Context, Effect, Layer, Redacted, Schema, Scope, Stream } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
+
+export const FixedService = Schema.Literals(["green_b_inbound", "green_b_outbound", "65_inbound"]);
+export type FixedService = typeof FixedService.Type;
+const scopes = {
+  green_b_inbound: { route: "Green-B", stop: "70120", direction: 1 },
+  green_b_outbound: { route: "Green-B", stop: "70121", direction: 0 },
+  "65_inbound": { route: "65", stop: "1272", direction: 1 },
+} as const;
+export const ServiceDay = Schema.String.check(
+  Schema.makeFilter(
+    (s) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+      Number.isFinite(Date.parse(s)) &&
+      new Date(s).toISOString().slice(0, 10) === s,
+  ),
+).pipe(Schema.brand("MbtaServiceDay"));
+export type ServiceDay = typeof ServiceDay.Type;
+const text = Schema.String.check(Schema.isMaxLength(1024));
+const id = text.check(Schema.isMinLength(1));
+const timestamp = text.check(
+  Schema.makeFilter(
+    (s) =>
+      /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+        s,
+      ) &&
+      Schema.is(ServiceDay)(s.slice(0, 10)) &&
+      Number.isFinite(Date.parse(s)),
+  ),
+);
+const maybeText = Schema.optionalKey(Schema.NullOr(text));
+const maybeInt = Schema.optionalKey(Schema.NullOr(Schema.Int));
+const relationship = (type: string) =>
+  Schema.optionalKey(
+    Schema.Struct({
+      data: Schema.NullOr(Schema.Struct({ id, type: Schema.Literal(type) })),
+    }),
+  );
+// Pinned MBTA prediction_view.ex and schedule_view.ex; no resource-ID parsing.
+const Resource = Schema.Struct({
+  id,
+  type: Schema.Literals(["prediction", "schedule"]),
+  attributes: Schema.Struct({
+    arrival_time: Schema.optionalKey(Schema.NullOr(timestamp)),
+    departure_time: Schema.optionalKey(Schema.NullOr(timestamp)),
+    direction_id: maybeInt,
+    stop_sequence: Schema.optionalKey(
+      Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    ),
+    arrival_uncertainty: maybeInt,
+    departure_uncertainty: maybeInt,
+    schedule_relationship: maybeText,
+    revenue: maybeText,
+    update_type: maybeText,
+    status: maybeText,
+    trip_headsign: maybeText,
+    stop_headsign: maybeText,
+    last_trip: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+    pickup_type: maybeInt,
+    drop_off_type: maybeInt,
+    timepoint: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  }),
+  relationships: Schema.Struct({
+    route: relationship("route"),
+    stop: relationship("stop"),
+    trip: relationship("trip"),
+    vehicle: relationship("vehicle"),
+  }),
+});
+const Envelope = Schema.Struct({
+  data: Schema.Array(Schema.Unknown),
+  links: Schema.optionalKey(Schema.Struct({ next: Schema.optionalKey(Schema.NullOr(text)) })),
+});
+export const ProblemCode = Schema.Literals([
+  "transport",
+  "timeout",
+  "http",
+  "redirect",
+  "envelope",
+  "record",
+  "scope",
+  "pagination",
+  "page_limit",
+  "record_limit",
+  "byte_limit",
+  "input",
+]);
+export class Problem extends Schema.TaggedError<Problem>()("MbtaSource.Problem", {
+  code: ProblemCode,
+  page: Schema.Int,
+  record: Schema.optionalKey(Schema.Int),
+  status: Schema.optionalKey(Schema.Int),
+}) {}
+export class ConfigurationError extends Schema.TaggedError<ConfigurationError>()(
+  "MbtaSource.ConfigurationError",
+  {},
+) {}
+export interface Fact {
+  readonly source: typeof Resource.Type;
+  readonly scopeMatches: boolean;
+  /** Raw semantic values are never classified into boarding/display eligibility. */
+  readonly uninterpreted: ReadonlyArray<string>;
+  readonly identity: {
+    readonly serviceDay: ServiceDay | null;
+    readonly trip: string | null;
+    readonly stop: string | null;
+    readonly stopSequence: number | null;
+    readonly unresolved: ReadonlyArray<"service_day" | "trip" | "stop" | "stop_sequence">;
+  };
+}
+export interface Metadata {
+  readonly page: number;
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+}
+export interface Lookup {
+  readonly coverage: "complete" | "incomplete" | "failed";
+  readonly facts: ReadonlyArray<Fact>;
+  readonly sourceRecords: number;
+  readonly malformedRecords: number;
+  readonly scopeMismatches: number;
+  readonly diagnostics: ReadonlyArray<Problem>;
+  readonly metadata: ReadonlyArray<Metadata>;
+}
+export interface Interface {
+  /** Absolute Unix milliseconds; one deadline covers the entire lookup. */
+  readonly predictions: (service: FixedService, deadline: number) => Effect.Effect<Lookup>;
+  readonly timetable: (
+    service: FixedService,
+    day: ServiceDay,
+    deadline: number,
+  ) => Effect.Effect<Lookup>;
+}
+export class Service extends Context.Service<Service, Interface>()("beacon/MbtaSource") {}
+const origin = "https://api-v3.mbta.com";
+const maxBytes = 1024 * 1024;
+const semanticValues: Readonly<Record<string, ReadonlyArray<string | number | boolean>>> = {
+  schedule_relationship: ["CANCELLED", "SKIPPED", "NO_DATA", "ADDED", "UNSCHEDULED"],
+  update_type: ["MID_TRIP", "AT_TERMINAL", "REVERSE_TRIP"],
+  revenue: ["REVENUE", "NON_REVENUE"],
+  pickup_type: [0, 1, 2, 3],
+  drop_off_type: [0, 1, 2, 3],
+};
+
+/** Inject an unmodified, non-retrying HttpClient transport (not followRedirects).
+ * Fetch transports are forced to manual redirects below; other transports must
+ * return redirects without following them. Transports must participate in withScope
+ * (HttpClient.make / Fetch), provide interruptible reads, and settle finalizers
+ * promptly after abort. Arbitrary hostile finalizers cannot be deadline-bounded.
+ * No endpoint/runtime wiring is supplied.
+ */
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+    const secret = yield* Config.redacted("MBTA_API_KEY").pipe(
+      Effect.mapError(() => new ConfigurationError()),
+    );
+    const key = Redacted.value(secret);
+    if (!key.trim() || !/^[\x21-\x7e]+$/.test(key)) return yield* new ConfigurationError();
+    const lookup = Effect.fn("MbtaSource.lookup")(function* (
+      service: FixedService,
+      day: ServiceDay | undefined,
+      deadline: number,
+    ) {
+      const facts: Fact[] = [];
+      const diagnostics: Problem[] = [];
+      const metadata: Metadata[] = [];
+      let sourceRecords = 0;
+      let malformedRecords = 0;
+      let scopeMismatches = 0;
+      let pages = 0;
+      const result = (coverage: Lookup["coverage"]): Lookup => ({
+        coverage,
+        facts,
+        sourceRecords,
+        malformedRecords,
+        scopeMismatches,
+        diagnostics,
+        metadata,
+      });
+      const fail = (problem: Problem) => {
+        diagnostics.push(problem);
+        return result(pages > 0 || sourceRecords > 0 ? "incomplete" : "failed");
+      };
+      if (
+        !Schema.is(FixedService)(service) ||
+        (day !== undefined && !Schema.is(ServiceDay)(day)) ||
+        !Number.isFinite(deadline)
+      )
+        return fail(new Problem({ code: "input", page: 0 }));
+      const remaining = deadline - (yield* Clock.currentTimeMillis);
+      if (remaining <= 0) return fail(new Problem({ code: "timeout", page: 0 }));
+      const scope = scopes[service];
+      const initial = new URL(day === undefined ? "/predictions" : "/schedules", origin);
+      initial.searchParams.set("filter[route]", scope.route);
+      initial.searchParams.set("filter[stop]", scope.stop);
+      initial.searchParams.set("filter[direction_id]", String(scope.direction));
+      initial.searchParams.set("page[limit]", "500");
+      initial.searchParams.set("page[offset]", "0");
+      if (day !== undefined) initial.searchParams.set("filter[date]", day);
+      else initial.searchParams.set("filter[revenue]", "REVENUE,NON_REVENUE");
+      const visited = new Set<string>();
+      const traversal = Effect.gen(function* () {
+        let url = initial;
+        for (let page = 1; page <= 2; page++) {
+          const problem = (code: typeof ProblemCode.Type) => new Problem({ code, page });
+          if ((yield* Clock.currentTimeMillis) >= deadline) return yield* problem("timeout");
+          url.searchParams.sort();
+          if (visited.has(url.href)) return yield* problem("pagination");
+          visited.add(url.href);
+          const envelope = yield* Effect.scopedWith((bodyScope) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const response = yield* client
+                  .execute(
+                    HttpClientRequest.get(url.href).pipe(
+                      HttpClientRequest.setHeader("x-api-key", key),
+                      HttpClientRequest.setHeader("MBTA-Version", "2021-01-09"),
+                      HttpClientRequest.acceptJson,
+                    ),
+                  )
+                  .pipe(Effect.mapError(() => problem("transport")));
+                const headers: Record<string, string> = {};
+                for (const name of [
+                  "last-modified",
+                  "retry-after",
+                  "x-ratelimit-limit",
+                  "x-ratelimit-remaining",
+                  "x-ratelimit-reset",
+                ]) {
+                  const value = response.headers[name];
+                  // Header values are untrusted, and may reflect credentials.
+                  if (value !== undefined)
+                    headers[name] = value
+                      .split(key)
+                      .join("[REDACTED]")
+                      .replace(/[\r\n]/g, "")
+                      .slice(0, 256);
+                }
+                metadata.push({ page, status: response.status, headers });
+                if (response.status >= 300 && response.status < 400 && response.status !== 304)
+                  return yield* problem("redirect");
+                if (response.status !== 200)
+                  return yield* new Problem({ code: "http", page, status: response.status });
+                let bytes = 0;
+                let body = "";
+                const decoder = new TextDecoder("utf-8", { fatal: true });
+                // Keep reader cleanup outside the request scope: abort must precede
+                // reader.cancel(), which may itself wait for transport abort.
+                const pull = yield* Stream.toPull(response.stream).pipe(Scope.provide(bodyScope));
+                yield* Stream.fromPull(Effect.succeed(pull)).pipe(
+                  Stream.mapError(() => problem("transport")),
+                  Stream.runForEach((chunk) =>
+                    Effect.gen(function* () {
+                      bytes += chunk.byteLength;
+                      if (bytes > maxBytes) return yield* problem("byte_limit");
+                      body += yield* Effect.try({
+                        try: () => decoder.decode(chunk, { stream: true }),
+                        catch: () => problem("envelope"),
+                      });
+                    }),
+                  ),
+                );
+                const json = yield* Effect.try({
+                  try: (): unknown => JSON.parse(body + decoder.decode()),
+                  catch: () => problem("envelope"),
+                });
+                return yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
+                  Effect.mapError(() => problem("envelope")),
+                );
+              }),
+            ),
+          );
+          sourceRecords += envelope.data.length;
+          if (envelope.data.length > 500) return yield* problem("record_limit");
+          for (const [index, raw] of envelope.data.entries()) {
+            const decoded = yield* Schema.decodeUnknownEffect(Resource)(raw).pipe(Effect.result);
+            if (decoded._tag === "Failure") {
+              malformedRecords++;
+              if (diagnostics.length < 32)
+                diagnostics.push(new Problem({ code: "record", page, record: index }));
+              continue;
+            }
+            const source = decoded.success;
+            const a = source.attributes;
+            const trip = source.relationships.trip?.data?.id ?? null;
+            const stop = source.relationships.stop?.data?.id ?? null;
+            const stopSequence = a.stop_sequence ?? null;
+            const scopeMatches =
+              source.type === (day === undefined ? "prediction" : "schedule") &&
+              source.relationships.route?.data?.id === scope.route &&
+              stop === scope.stop &&
+              a.direction_id === scope.direction;
+            if (!scopeMatches) {
+              scopeMismatches++;
+              if (diagnostics.length < 32)
+                diagnostics.push(new Problem({ code: "scope", page, record: index }));
+            }
+            const unresolved: Fact["identity"]["unresolved"][number][] = [];
+            if (day === undefined) unresolved.push("service_day");
+            if (trip === null) unresolved.push("trip");
+            if (stop === null) unresolved.push("stop");
+            if (stopSequence === null) unresolved.push("stop_sequence");
+            const uninterpreted = Object.entries(a)
+              .filter(
+                ([field, value]) =>
+                  value != null &&
+                  semanticValues[field] !== undefined &&
+                  !semanticValues[field].includes(value),
+              )
+              .map(([field]) => field);
+            facts.push({
+              source,
+              scopeMatches,
+              uninterpreted,
+              identity: { serviceDay: day ?? null, trip, stop, stopSequence, unresolved },
+            });
+          }
+          pages++;
+          if ((yield* Clock.currentTimeMillis) >= deadline) return yield* problem("timeout");
+          const next = envelope.links?.next;
+          if (next === null || (next === undefined && envelope.data.length === 0))
+            return result("complete");
+          if (next === undefined) return yield* problem("pagination");
+          const candidate = yield* Effect.try({
+            try: () => new URL(next, url),
+            catch: () => problem("pagination"),
+          });
+          if (
+            candidate.origin !== origin ||
+            candidate.pathname !== initial.pathname ||
+            candidate.username ||
+            candidate.password ||
+            candidate.hash
+          )
+            return yield* problem("pagination");
+          const expected = new URL(initial);
+          const offset = candidate.searchParams.get("page[offset]");
+          if (
+            offset === null ||
+            !/^(0|[1-9]\d*)$/.test(offset) ||
+            !Number.isSafeInteger(Number(offset)) ||
+            Number(offset) !== Number(url.searchParams.get("page[offset]")) + 500
+          )
+            return yield* problem("pagination");
+          expected.searchParams.set("page[offset]", offset);
+          expected.searchParams.sort();
+          candidate.searchParams.sort();
+          if (candidate.search !== expected.search || visited.has(candidate.href))
+            return yield* problem("pagination");
+          if (page === 2) return yield* problem("page_limit");
+          url = candidate;
+        }
+        return result("incomplete");
+      });
+      return yield* traversal.pipe(
+        Effect.timeoutOrElse({
+          duration: remaining,
+          orElse: () => Effect.fail(new Problem({ code: "timeout", page: pages + 1 })),
+        }),
+        Effect.catchTag("MbtaSource.Problem", (problem) => Effect.succeed(fail(problem))),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        // Disable transport spans: HttpClient failures otherwise carry secret-bearing requests.
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      );
+    });
+    return Service.of({
+      predictions: Effect.fn("MbtaSource.predictions")((service, deadline) =>
+        lookup(service, undefined, deadline),
+      ),
+      timetable: Effect.fn("MbtaSource.timetable")((service, day, deadline) =>
+        lookup(service, day, deadline),
+      ),
+    });
+  }),
+);
+
+export * as MbtaSource from "./mbta-source.ts";
