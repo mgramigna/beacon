@@ -31,7 +31,7 @@ Generate keys with a cryptographically secure generator (for example `openssl ra
 | `dev:live`                                         | live (watch)            | **yes**              |
 | `start` / `start:live`                             | same without watch      | no / **yes**         |
 
-`bun run dev` at the root runs every workspace watcher. The exact listener invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application; repeated start/stop must not leak handles.
+`bun run dev` at the root runs every workspace watcher. The exact listener invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application; repeated start/stop must not leak handles. The same `src/server.ts` module is the production entrypoint: Vercel's Node.js runtime detects the `server` module and routes HTTP traffic to the same listener, so local and hosted behavior share one composition.
 
 The listener binds only `127.0.0.1`. A local HTTP listener is **not production HTTPS and is not safe credential transport over an untrusted network**; never expose or forward it publicly. Missing/invalid configuration fails startup closed with a nonzero exit.
 
@@ -85,9 +85,9 @@ Use your configured port if different from 3000. Both documentation routes are i
 - `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including cached data.
 - `protection.ts`: the instance-local device request allowance: capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. Rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing.
 - `http.ts`: `SnapshotApi`, group `snapshot`, endpoint `get`, and thin `SnapshotHandlersLive`.
-- `node.ts`: the scoped Node 24 listener; `serve(outcomesLayer)` builds the application before opening the socket, closes/stops accepting connections on scope exit, and awaits socket/body cleanup before application disposal.
+- `node.ts`: the scoped Node 24 listener; `serve(outcomesLayer)` builds the application before opening the socket, closes/stops accepting connections on scope exit, and awaits socket/body cleanup before application disposal. `serverLayer(outcomesLayer)` wraps the same listener as a launchable layer.
 - `web.ts`: `makeWebHandler(outcomesLayer, authLayer?)` returns an in-process Web `handler` and explicit async `dispose`. Finish requests and consume or cancel response bodies **before** disposal. There is no process-global runtime.
-- `dev.ts`: the development entrypoint mapping `BEACON_MODE` onto the pipeline compositions.
+- `server.ts`: the shared local/production entrypoint mapping `BEACON_MODE` onto the pipeline compositions and launching the Node listener with `Layer.launch`; Vercel's Node.js runtime detects this `server` module for hosted deployments.
 - `fixtures.ts`: the normalized-outcomes fixture seam used by wire/auth/concurrency tests; it is not the dev default, which exercises the real pipeline.
 
 Service leaves self-export canonical namespaces; import `SnapshotApplication` from `./src/snapshot.ts`, `NormalizedOutcomes` from `./src/normalized-outcomes.ts`, `Pipeline` from `./src/pipeline.ts`, and `DeviceAuth` from `./src/auth.ts`. Obtain application operations with `yield* SnapshotApplication.Service`; provide `SnapshotApplication.layer` with an explicit `NormalizedOutcomes.Service` implementation. The package index relays these same namespace identities.
@@ -108,6 +108,6 @@ Snapshot responses and endpoint authentication/application errors carry `Cache-C
 
 ## Deferred
 
-Production HTTPS/Vercel deployment, production entrypoint provisioning, DNS/certificates, secrets management, hosting acceptance, rollback/rotation, Matrix Portal S3 firmware and hardware validation, live identity/DST/capacity proof, and new transit policy remain explicitly out of scope. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system, and enabling that requires an evidence-backed, owner-approved follow-up — never silent inference.
+Production hosting acceptance (the shared `server.ts` entrypoint targets Vercel's Node.js runtime; limits such as multiple instances' independent allowances and cold starts are unvalidated), production HTTPS, DNS/certificates, secrets management, rollback/rotation, Matrix Portal S3 firmware and hardware validation, live identity/DST/capacity proof, and new transit policy remain explicitly out of scope. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system, and enabling that requires an evidence-backed, owner-approved follow-up — never silent inference.
 
 From the repository root: `bun run typecheck`, `bun run lint`, `bun run fmt:check`, `bun run test` (not `bun test`).

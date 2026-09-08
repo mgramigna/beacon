@@ -62,3 +62,17 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
   );
   return adapter.address;
 });
+
+/** Whole-server layer: acquires the listener and serves the application until
+ * the owning scope closes. Entrypoints run this through Layer.launch; tests
+ * build `serve` directly for address access. */
+export const serverLayer = <E = never>(
+  outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
+) =>
+  Layer.effectDiscard(
+    Effect.tap(serve(outcomes), (address) =>
+      address._tag === "TcpAddress"
+        ? Effect.log(`listening on http://${address.hostname}:${address.port}/v1/snapshot`)
+        : Effect.log(`listening on ${address.path}/v1/snapshot`),
+    ),
+  );

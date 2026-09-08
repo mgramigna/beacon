@@ -6,11 +6,11 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "dev": "node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts",
-    "dev:engine": "BEACON_MODE=engine node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts",
-    "dev:live": "BEACON_MODE=live node --watch --experimental-strip-types --env-file-if-exists=.env src/dev.ts",
-    "start": "node --experimental-strip-types --env-file-if-exists=.env src/dev.ts",
-    "start:live": "BEACON_MODE=live node --experimental-strip-types --env-file-if-exists=.env src/dev.ts"
+    "dev": "node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts",
+    "dev:engine": "BEACON_MODE=engine node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts",
+    "dev:live": "BEACON_MODE=live node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts",
+    "start": "node --experimental-strip-types --env-file-if-exists=.env src/server.ts",
+    "start:live": "BEACON_MODE=live node --experimental-strip-types --env-file-if-exists=.env src/server.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
