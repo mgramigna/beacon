@@ -30,12 +30,7 @@ const reply = (request: Parameters<Transport>[0], body: unknown = page(), status
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
 
-function record(
-  url: URL,
-  trip: string,
-  at: number,
-  attributes: Record<string, unknown> = {},
-): unknown {
+function record(url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) {
   return {
     id: `opaque-${trip}`,
     type: url.pathname === "/predictions" ? "prediction" : "schedule",
@@ -121,9 +116,9 @@ const transportFor = (
     return reply(
       request,
       page(
-        schedules
-          .filter((s) => (s.day ?? today) === day)
-          .map((s) => record(url, s.trip, s.at, s.attributes)),
+        schedules.flatMap((s) =>
+          (s.day ?? today) === day ? [record(url, s.trip, s.at, s.attributes)] : [],
+        ),
       ),
     );
   };

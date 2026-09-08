@@ -99,11 +99,11 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
     expect(requests.slice(0, 3).map((url) => url.pathname)).toEqual(Array(3).fill("/predictions"));
     for (const stop of ["70120", "70121", "1272"]) {
       expect(
-        requests
-          .filter(
-            (url) => url.pathname === "/schedules" && url.searchParams.get("filter[stop]") === stop,
-          )
-          .map((url) => url.searchParams.get("filter[date]")),
+        requests.flatMap((url) =>
+          url.pathname === "/schedules" && url.searchParams.get("filter[stop]") === stop
+            ? [url.searchParams.get("filter[date]")]
+            : [],
+        ),
       ).toEqual(["2030-01-14", "2030-01-15", "2030-01-16"]);
     }
     expect(

@@ -29,12 +29,7 @@ const reply = (request: Parameters<Transport>[0], body: unknown = page(), status
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
 
-function record(
-  url: URL,
-  trip: string,
-  at: number,
-  attributes: Record<string, unknown> = {},
-): unknown {
+function record(url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) {
   return {
     id: `opaque-${trip}`,
     type: url.pathname === "/predictions" ? "prediction" : "schedule",
@@ -705,7 +700,7 @@ it.effect("suppression is lost across separate instances", () =>
       {
         trip: "trip-65",
         at: referenceAt + 300,
-        attributes: { schedule_relationship: "CANCELLED" } as Record<string, unknown>,
+        attributes: { schedule_relationship: "CANCELLED" },
       },
     ];
     const schedule = [{ trip: "trip-65", at: referenceAt + 300 }];

@@ -24,7 +24,10 @@ import { FixtureTransport } from "../src/source-fixtures.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000; // Boston 07:00 EST
-const config = (extra: Record<string, unknown> = {}) =>
+interface ConfigOverrides {
+  readonly MBTA_API_KEY?: string;
+}
+const config = (extra: ConfigOverrides = {}) =>
   ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: key, ...extra }));
 const auth = DeviceAuth.layer.pipe(Layer.provide(config()));
 type Transport = Parameters<typeof HttpClient.make>[0];
