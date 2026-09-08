@@ -43,7 +43,7 @@ export class Service extends Context.Service<Service, Interface>()("beacon/Ident
  * A unique timetable candidate alone is not proof of the prediction's day.
  */
 export const v3Gate = Layer.succeed(Service, {
-  resolve: () => ({ _tag: "Unresolved", reason: "missing" }) as Resolution,
+  resolve: (): Resolution => ({ _tag: "Unresolved", reason: "missing" }),
 });
 
 /**

@@ -40,7 +40,7 @@ const countingFixture = () => {
     Effect.tap(FixtureTransport.transport(request, url), () =>
       Effect.sync(() => {
         calls++;
-        if (typeof request.headers["if-modified-since"] === "string") conditional++;
+        if (request.headers["if-modified-since"] !== undefined) conditional++;
       }),
     );
   return {

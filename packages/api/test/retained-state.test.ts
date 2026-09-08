@@ -10,14 +10,14 @@ import {
 import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
 import { DeviceAuth } from "../src/auth.ts";
 import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
-import { MbtaSource, type ServiceDay } from "../src/mbta-source.ts";
+import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
-const today = "2030-01-15" as ServiceDay;
+const today = ServiceDay.make("2030-01-15");
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
