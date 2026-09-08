@@ -63,4 +63,12 @@ export const modeConfig = Config.literals(["fixture", "engine", "live"], "BEACON
 export const modeOutcomes = (mode: "fixture" | "engine" | "live") =>
   mode === "live" ? liveOutcomes() : mode === "engine" ? engineOutcomes() : fixtureOutcomes();
 
+/** Human-readable composition description for entrypoint startup logs. */
+export const modeDescription = (mode: "fixture" | "engine" | "live") =>
+  mode === "live"
+    ? "Live MBTA API (BEACON_MODE=live)"
+    : mode === "engine"
+      ? "Engine-scenario fixture API (synthetic dated evidence, not live V3)"
+      : "Offline fixture API (real pipeline, no MBTA access)";
+
 export * as Pipeline from "./pipeline.ts";

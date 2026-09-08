@@ -26,4 +26,9 @@ export const applicationLayer = <E>(
 export const makeWebHandler = <E>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
   auth: typeof DeviceAuth.layer = DeviceAuth.layer,
-) => HttpRouter.toWebHandler(applicationLayer(outcomes, auth), { disableLogger: true });
+  options: { readonly disableLogger?: boolean | undefined } = {},
+) =>
+  HttpRouter.toWebHandler(applicationLayer(outcomes, auth), {
+    // Quiet by default for tests; hosting entrypoints enable request logging.
+    disableLogger: options.disableLogger ?? true,
+  });
