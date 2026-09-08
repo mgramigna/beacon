@@ -1,3 +1,4 @@
+import type { JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -36,7 +37,7 @@ const feed = (reference = at, day = "20300115") => ({
   })),
 });
 const setup = (
-  body: unknown = feed(),
+  body: JsonWire = feed(),
   reference = at,
   day = "2030-01-15",
   status = 200,

@@ -119,7 +119,7 @@ for (const boundary of ["departure", "eligibility"] as const) {
       expect(yield* (yield* NormalizedOutcomesFixture.TestService).calls()).toBe(2);
     }).pipe(
       Effect.provide(
-        NormalizedOutcomesFixture.testLayer((referenceAt) => {
+        NormalizedOutcomesFixture.testLayerWithSelect((referenceAt) => {
           selectedAt.push(referenceAt);
           const eligible =
             boundary === "departure"

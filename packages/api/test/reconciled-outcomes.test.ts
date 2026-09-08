@@ -1,3 +1,4 @@
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -10,7 +11,7 @@ import {
 import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
 import { DeviceAuth } from "../src/auth.ts";
 import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
-import { MbtaSource, type ServiceDay } from "../src/mbta-source.ts";
+import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
@@ -18,24 +19,19 @@ import { Snapshot } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
-const today = "2030-01-15" as ServiceDay;
+const today = ServiceDay.make("2030-01-15");
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
 const auth = DeviceAuth.layer.pipe(Layer.provide(config));
 type Transport = Parameters<typeof HttpClient.make>[0];
-const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
-const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
 
-function record(
-  url: URL,
-  trip: string,
-  at: number,
-  attributes: Record<string, unknown> = {},
-): unknown {
+function record(url: URL, trip: string, at: number, attributes: JsonObject = {}) {
   return {
     id: `opaque-${trip}`,
     type: url.pathname === "/predictions" ? "prediction" : "schedule",
@@ -57,13 +53,13 @@ function record(
 interface Prediction {
   readonly trip: string;
   readonly at: number;
-  readonly attributes?: Record<string, unknown>;
+  readonly attributes?: JsonObject;
 }
 interface Schedule {
   readonly trip: string;
   readonly at: number;
   readonly day?: ServiceDay;
-  readonly attributes?: Record<string, unknown>;
+  readonly attributes?: JsonObject;
 }
 
 /**
@@ -121,9 +117,9 @@ const transportFor = (
     return reply(
       request,
       page(
-        schedules
-          .filter((s) => (s.day ?? today) === day)
-          .map((s) => record(url, s.trip, s.at, s.attributes)),
+        schedules.flatMap((s) =>
+          (s.day ?? today) === day ? [record(url, s.trip, s.at, s.attributes)] : [],
+        ),
       ),
     );
   };
@@ -456,7 +452,7 @@ it.effect("a resolved prediction excludes same-key timetables on other service d
       [{ trip: "trip-b", at: referenceAt + 600 }],
       [
         { trip: "trip-b", at: referenceAt + 600 },
-        { trip: "trip-b", at: referenceAt + 600, day: "2030-01-14" as ServiceDay },
+        { trip: "trip-b", at: referenceAt + 600, day: ServiceDay.make("2030-01-14") },
       ],
     );
     const result = service(body, "65_inbound");
@@ -551,9 +547,9 @@ it("Web composition preserves no-store and the body budget with reconciled predi
   // Web runs in a separate runtime without a test clock: use real-clock-relative
   // Boston service days for the synthetic dated evidence.
   const now = Math.floor(Date.now() / 1000);
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(
-    new Date(now * 1000),
-  ) as ServiceDay;
+  const day = ServiceDay.make(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(now * 1000)),
+  );
   const web = makeWebHandler(
     outcomes(
       transportFor([{ trip: "trip-65", at: now + 300 }], [{ trip: "trip-65", at: now + 300 }]),

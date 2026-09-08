@@ -24,7 +24,7 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
   const handler = yield* HttpRouter.toHttpEffect(applicationLayer(outcomes));
   const server = createServer();
   const pendingCloses = new Set<Promise<void>>();
-  const trackClose = (resource: { once(event: "close", listener: () => void): unknown }) => {
+  const trackClose = (resource: { once(event: "close", listener: () => void): void }) => {
     const closed = new Promise<void>((resolve) => resource.once("close", resolve));
     pendingCloses.add(closed);
     void closed.then(() => pendingCloses.delete(closed));

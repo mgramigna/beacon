@@ -190,13 +190,20 @@ interface CachedPage {
   readonly body: string;
   readonly lastModified: string;
 }
-const semanticValues: Readonly<Record<string, ReadonlyArray<string | number | boolean>>> = {
+const semanticFields = [
+  "schedule_relationship",
+  "revenue",
+  "update_type",
+  "pickup_type",
+  "drop_off_type",
+] as const satisfies ReadonlyArray<keyof typeof Resource.Type.attributes>;
+const semanticValues = {
   schedule_relationship: ["CANCELLED", "SKIPPED", "NO_DATA", "ADDED", "UNSCHEDULED"],
   update_type: ["MID_TRIP", "AT_TERMINAL", "REVERSE_TRIP"],
   revenue: ["REVENUE", "NON_REVENUE"],
   pickup_type: [0, 1, 2, 3],
   drop_off_type: [0, 1, 2, 3],
-};
+} satisfies Record<(typeof semanticFields)[number], ReadonlyArray<string | number | boolean>>;
 
 /** Inject an unmodified, non-retrying HttpClient transport (not followRedirects).
  * Fetch transports are forced to manual redirects below; other transports must
@@ -325,14 +332,18 @@ const make = (key: string) =>
                 return yield* problem("redirect");
               if (response.status === 304) {
                 if (!conditional) return yield* new Problem({ code: "http", page, status: 304 });
-                const json = yield* Effect.try({
-                  try: (): unknown => JSON.parse(cached.body),
+                const envelope = yield* Effect.try({
+                  try: () => {
+                    const json: unknown = JSON.parse(cached.body);
+                    return Schema.decodeUnknownEffect(Envelope)(json);
+                  },
                   catch: () => problem("envelope"),
-                });
+                }).pipe(
+                  Effect.flatten,
+                  Effect.mapError(() => problem("envelope")),
+                );
                 return {
-                  envelope: yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
-                    Effect.mapError(() => problem("envelope")),
-                  ),
+                  envelope,
                   representation: undefined,
                 } as const;
               }
@@ -357,11 +368,14 @@ const make = (key: string) =>
                   }),
                 ),
               );
-              const json = yield* Effect.try({
-                try: (): unknown => JSON.parse(body + decoder.decode()),
+              const envelope = yield* Effect.try({
+                try: () => {
+                  const json: unknown = JSON.parse(body + decoder.decode());
+                  return Schema.decodeUnknownEffect(Envelope)(json);
+                },
                 catch: () => problem("envelope"),
-              });
-              const envelope = yield* Schema.decodeUnknownEffect(Envelope)(json).pipe(
+              }).pipe(
+                Effect.flatten,
                 Effect.mapError(() => problem("envelope")),
               );
               const lastModified = response.headers["last-modified"];
@@ -417,19 +431,20 @@ const make = (key: string) =>
             if (trip === null) unresolved.push("trip");
             if (stop === null) unresolved.push("stop");
             if (stopSequence === null) unresolved.push("stop_sequence");
-            const uninterpreted = Object.entries(a)
-              .filter(
-                ([field, value]) =>
-                  value != null &&
-                  semanticValues[field] !== undefined &&
-                  !semanticValues[field].includes(value),
-              )
-              .map(([field]) => field);
-            if (unresolved.length > 0 || uninterpreted.length > 0)
-              observeInvalid({
-                ...(unresolved.length > 0 ? { unresolved } : {}),
-                ...(uninterpreted.length > 0 ? { uninterpreted: true } : {}),
-              });
+            const uninterpreted = semanticFields.filter((field) => {
+              const value = a[field];
+              return value != null && !semanticValues[field].some((known) => known === value);
+            });
+            if (unresolved.length > 0 || uninterpreted.length > 0) {
+              interface IdentityObservation {
+                unresolved?: Fact["identity"]["unresolved"];
+                uninterpreted?: boolean;
+              }
+              const detail: IdentityObservation = {};
+              if (unresolved.length > 0) detail.unresolved = unresolved;
+              if (uninterpreted.length > 0) detail.uninterpreted = true;
+              observeInvalid(detail);
+            }
             facts.push({
               source,
               scopeMatches,
@@ -445,8 +460,9 @@ const make = (key: string) =>
             const links = envelope.links;
             // MBTA's terminal offsets have first=0 and last=current. The wire
             // serializer can omit nil next; absence alone is not terminal evidence.
-            const matchesPage = (value: unknown, offset: number): boolean => {
-              if (!Schema.is(text)(value)) return false;
+            const matchesPage = (link: Option.Option<string>, offset: number): boolean => {
+              if (Option.isNone(link)) return false;
+              const value = link.value;
               try {
                 const candidate = new URL(value);
                 const expected = new URL(initial);
@@ -467,10 +483,12 @@ const make = (key: string) =>
             };
             const offset = (page - 1) * 500;
             if (
-              matchesPage(links?.first, 0) &&
-              matchesPage(links?.last, offset) &&
+              matchesPage(Schema.decodeUnknownOption(text)(links?.first), 0) &&
+              matchesPage(Schema.decodeUnknownOption(text)(links?.last), offset) &&
               (links?.prev === undefined ||
-                (offset === 0 ? links.prev === null : matchesPage(links.prev, offset - 500)))
+                (offset === 0
+                  ? links.prev === null
+                  : matchesPage(Schema.decodeUnknownOption(text)(links.prev), offset - 500)))
             )
               return result("complete");
             // Plain empty list rendering has no pagination metadata. Do not let

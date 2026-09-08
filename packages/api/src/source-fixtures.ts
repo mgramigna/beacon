@@ -6,11 +6,11 @@ import { ServiceDay } from "./mbta-source.ts";
 const zone = "America/New_York";
 
 /** Fixed services keyed by the boarding stop the adapter filters on. */
-const services: Record<string, { readonly route: string; readonly direction: number }> = {
-  "70120": { route: "Green-B", direction: 1 },
-  "70121": { route: "Green-B", direction: 0 },
-  "1272": { route: "65", direction: 1 },
-};
+const services = new Map([
+  ["70120", { route: "Green-B", direction: 1 }],
+  ["70121", { route: "Green-B", direction: 0 }],
+  ["1272", { route: "65", direction: 1 }],
+]);
 
 const bostonZoneOffset = (atMs: number): string => {
   const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
@@ -120,7 +120,7 @@ export const respond = (
   nowMs: number,
 ): Response => {
   const stop = url.searchParams.get("filter[stop]") ?? "";
-  const service = services[stop];
+  const service = services.get(stop);
   if (service === undefined) return new Response(null, { status: 404 });
   const day = url.searchParams.get("filter[date]");
   if (day === null) {

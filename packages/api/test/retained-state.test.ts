@@ -1,3 +1,4 @@
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -10,31 +11,26 @@ import {
 import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
 import { DeviceAuth } from "../src/auth.ts";
 import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
-import { MbtaSource, type ServiceDay } from "../src/mbta-source.ts";
+import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
-const today = "2030-01-15" as ServiceDay;
+const today = ServiceDay.make("2030-01-15");
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
 const auth = DeviceAuth.layer.pipe(Layer.provide(config));
 type Transport = Parameters<typeof HttpClient.make>[0];
-const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
-const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
 
-function record(
-  url: URL,
-  trip: string,
-  at: number,
-  attributes: Record<string, unknown> = {},
-): unknown {
+function record(url: URL, trip: string, at: number, attributes: JsonObject = {}) {
   return {
     id: `opaque-${trip}`,
     type: url.pathname === "/predictions" ? "prediction" : "schedule",
@@ -56,13 +52,13 @@ function record(
 interface Prediction {
   readonly trip: string;
   readonly at: number;
-  readonly attributes?: Record<string, unknown>;
+  readonly attributes?: JsonObject;
 }
 interface Schedule {
   readonly trip: string;
   readonly at: number;
   readonly day?: ServiceDay;
-  readonly attributes?: Record<string, unknown>;
+  readonly attributes?: JsonObject;
 }
 
 /** ENGINE-SCENARIO ONLY: the resolution map supplies explicit dated proof that
@@ -107,7 +103,7 @@ interface AttemptOverride {
  * or failed per attempt number (1 = cold, 2+ = refresh). */
 const transportFor = (
   predictions: ReadonlyArray<Prediction>,
-  schedules: ReadonlyArray<Schedule> | ((url: URL) => ReadonlyArray<Schedule>),
+  schedules: ReadonlyArray<Schedule>,
   onPredictionAttempt?: (attempt: number) => AttemptOverride,
 ): Transport => {
   const attempts = new Map<string, number>();
@@ -125,13 +121,12 @@ const transportFor = (
       return reply(request, page(list.map((p) => record(url, p.trip, p.at, p.attributes))));
     }
     const day = url.searchParams.get("filter[date]");
-    const list = typeof schedules === "function" ? schedules(url) : schedules;
     return reply(
       request,
       page(
-        list
-          .filter((s) => (s.day ?? today) === day)
-          .map((s) => record(url, s.trip, s.at, s.attributes)),
+        schedules.flatMap((s) =>
+          (s.day ?? today) === day ? [record(url, s.trip, s.at, s.attributes)] : [],
+        ),
       ),
     );
   };
@@ -705,7 +700,7 @@ it.effect("suppression is lost across separate instances", () =>
       {
         trip: "trip-65",
         at: referenceAt + 300,
-        attributes: { schedule_relationship: "CANCELLED" } as Record<string, unknown>,
+        attributes: { schedule_relationship: "CANCELLED" },
       },
     ];
     const schedule = [{ trip: "trip-65", at: referenceAt + 300 }];

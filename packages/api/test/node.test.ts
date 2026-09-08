@@ -13,7 +13,12 @@ import { Snapshot } from "../src/schema.ts";
 import { FixtureTransport } from "../src/source-fixtures.ts";
 
 const key = "0123456789abcdef".repeat(4);
-const config = (values: Record<string, unknown> = {}) =>
+interface ConfigOverrides {
+  readonly PORT?: string;
+  readonly DEVICE_KEY?: string | undefined;
+  readonly MBTA_API_KEY?: string;
+}
+const config = (values: ConfigOverrides = {}) =>
   ConfigProvider.layer(ConfigProvider.fromUnknown({ PORT: "0", DEVICE_KEY: key, ...values }));
 
 const start = Effect.gen(function* () {

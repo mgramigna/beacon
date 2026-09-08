@@ -1,0 +1,446 @@
+$ oxlint
+
+  x anti-slop(no-known-value-widening): The explicit open dictionary type on binding `services` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+    ,-[packages/api/src/source-fixtures.ts:9:90]
+  8 |     /** Fixed services keyed by the boarding stop the adapter filters on. */
+  9 | ,-> const services: Record<string, { readonly route: string; readonly direction: number }> = {
+ 10 | |     "70120": { route: "Green-B", direction: 1 },
+ 11 | |     "70121": { route: "Green-B", direction: 0 },
+ 12 | |     "1272": { route: "65", direction: 1 },
+ 13 | `-> };
+ 14 |     
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/node.test.ts:16:25]
+ 15 | const key = "0123456789abcdef".repeat(4);
+ 16 | const config = (values: Record<string, unknown> = {}) =>
+    :                         ^^^^^^^^^^^^^^^^^^^^^^^
+ 17 |   ConfigProvider.layer(ConfigProvider.fromUnknown({ PORT: "0", DEVICE_KEY: key, ...values }));
+    `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+    ,-[packages/api/src/gtfs-rt-evidence.ts:94:26]
+ 93 |               const json = yield* Effect.try({
+ 94 |                 try: (): unknown => JSON.parse(body + decoder.decode()),
+    :                          ^^^^^^^
+ 95 |                 catch: unavailable,
+    `----
+
+  x anti-slop-effect(no-service-constructor-imports): Do not import Effect service constructor "makeWebHandler" into runtime code. Import the owning Layer, yield the contextual service, and allow its requirements to propagate to the composition root.
+   ,-[packages/api/src/index.ts:4:10]
+ 3 | import { Pipeline } from "./pipeline.ts";
+ 4 | import { makeWebHandler } from "./web.ts";
+   :          ^^^^^^^^^^^^^^
+ 5 | 
+   `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+    ,-[packages/api/test/coordinated-refresh.test.ts:15:15]
+ 14 | const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+ 15 | const today = "2030-01-15" as ServiceDay;
+    :               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 16 | const config = ConfigProvider.layer(
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/coordinated-refresh.test.ts:32:65]
+ 31 | 
+ 32 | const record = (url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) => ({
+    :                                                                 ^^^^^^^^^^^^^^^^^^^^^^^
+ 33 |   id: `opaque-${trip}`,
+    `----
+
+  x anti-slop(no-runtime-typeof): A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.
+     ,-[packages/api/test/coordinated-refresh.test.ts:99:11]
+  98 |       const since = request.headers["if-modified-since"];
+  99 |       if (typeof since === "string") {
+     :           ^^^^^^^^^^^^
+ 100 |         conditionalSeen++;
+     `----
+
+  x anti-slop(no-known-value-widening): The explicit open dictionary type on binding `headers` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+     ,-[packages/api/test/coordinated-refresh.test.ts:130:47]
+ 129 |       const body = JSON.stringify(page(records, plan.next === true ? next() : null));
+ 130 |       const headers: Record<string, string> = { ...plan.headers };
+     :                                               ^^^^^^^^^^^^^^^^^^^
+ 131 |       if (plan.lastModified !== undefined) headers["last-modified"] = plan.lastModified;
+     `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/scheduled-outcomes.test.ts:46:57]
+ 45 | const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
+ 46 | const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+    :                                                         ^^^^^^^
+ 47 |   Effect.succeed(
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/scheduled-outcomes.test.ts:51:65]
+ 50 | // Synthetic public V3 serializer inputs: predictions deliberately have NO service-day proof.
+ 51 | function record(url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) {
+    :                                                                 ^^^^^^^^^^^^^^^^^^^^^^^
+ 52 |   return {
+    `----
+
+  x anti-slop(no-array-filter-map): Avoid consecutive array `filter` and `map` passes. Prefer `.values().filter(...).map(...).toArray()` where iterator helpers are supported, or a single `flatMap`/mutating reducer. Preserve callback ordering, indexes, and filtering semantics.
+     ,-[packages/api/test/scheduled-outcomes.test.ts:102:9]
+ 101 |           expect(
+ 102 | ,->         requests
+ 103 | |             .filter(
+ 104 | |               (url) => url.pathname === "/schedules" && url.searchParams.get("filter[stop]") === stop,
+ 105 | |             )
+ 106 | `->           .map((url) => url.searchParams.get("filter[date]")),
+ 107 |           ).toEqual(["2030-01-14", "2030-01-15", "2030-01-16"]);
+     `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/acceptance.test.ts:27:24]
+ 26 | const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000; // Boston 07:00 EST
+ 27 | const config = (extra: Record<string, unknown> = {}) =>
+    :                        ^^^^^^^^^^^^^^^^^^^^^^^
+ 28 |   ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: key, ...extra }));
+    `----
+
+  x anti-slop(no-runtime-typeof): A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.
+    ,-[packages/api/test/acceptance.test.ts:40:13]
+ 39 |         calls++;
+ 40 |         if (typeof request.headers["if-modified-since"] === "string") conditional++;
+    :             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 41 |       }),
+    `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:21:15]
+ 20 | const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+ 21 | const today = "2030-01-15" as ServiceDay;
+    :               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 22 | const config = ConfigProvider.layer(
+    `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:28:57]
+ 27 | const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
+ 28 | const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+    :                                                         ^^^^^^^
+ 29 |   Effect.succeed(
+    `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:38:4]
+ 37 |   attributes: Record<string, unknown> = {},
+ 38 | ): unknown {
+    :    ^^^^^^^
+ 39 |   return {
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:37:15]
+ 36 |   at: number,
+ 37 |   attributes: Record<string, unknown> = {},
+    :               ^^^^^^^^^^^^^^^^^^^^^^^
+ 38 | ): unknown {
+    `----
+
+  x anti-slop(no-known-value-widening): The explicit unknown type on return value of `record` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:39:10]
+ 38 |     ): unknown {
+ 39 | ,->   return {
+ 40 | |       id: `opaque-${trip}`,
+ 41 | |       type: url.pathname === "/predictions" ? "prediction" : "schedule",
+ 42 | |       attributes: {
+ 43 | |         direction_id: Number(url.searchParams.get("filter[direction_id]")),
+ 44 | |         stop_sequence: 12,
+ 45 | |         arrival_time: new Date((at - 60) * 1000).toISOString(),
+ 46 | |         departure_time: new Date(at * 1000).toISOString(),
+ 47 | |         ...attributes,
+ 48 | |       },
+ 49 | |       relationships: {
+ 50 | |         route: { data: { type: "route", id: url.searchParams.get("filter[route]") } },
+ 51 | |         stop: { data: { type: "stop", id: url.searchParams.get("filter[stop]") } },
+ 52 | |         trip: { data: { type: "trip", id: trip } },
+ 53 | |       },
+ 54 | `->   };
+ 55 |     }
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:60:25]
+ 59 |   readonly at: number;
+ 60 |   readonly attributes?: Record<string, unknown>;
+    :                         ^^^^^^^^^^^^^^^^^^^^^^^
+ 61 | }
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/reconciled-outcomes.test.ts:66:25]
+ 65 |   readonly day?: ServiceDay;
+ 66 |   readonly attributes?: Record<string, unknown>;
+    :                         ^^^^^^^^^^^^^^^^^^^^^^^
+ 67 | }
+    `----
+
+  x anti-slop(no-array-filter-map): Avoid consecutive array `filter` and `map` passes. Prefer `.values().filter(...).map(...).toArray()` where iterator helpers are supported, or a single `flatMap`/mutating reducer. Preserve callback ordering, indexes, and filtering semantics.
+     ,-[packages/api/test/reconciled-outcomes.test.ts:124:9]
+ 123 |           page(
+ 124 | ,->         schedules
+ 125 | |             .filter((s) => (s.day ?? today) === day)
+ 126 | `->           .map((s) => record(url, s.trip, s.at, s.attributes)),
+ 127 |           ),
+     `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+     ,-[packages/api/test/reconciled-outcomes.test.ts:459:55]
+ 458 |         { trip: "trip-b", at: referenceAt + 600 },
+ 459 |         { trip: "trip-b", at: referenceAt + 600, day: "2030-01-14" as ServiceDay },
+     :                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 460 |       ],
+     `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+     ,-[packages/api/test/reconciled-outcomes.test.ts:554:15]
+ 553 |       const now = Math.floor(Date.now() / 1000);
+ 554 | ,->   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(
+ 555 | |       new Date(now * 1000),
+ 556 | `->   ) as ServiceDay;
+ 557 |       const web = makeWebHandler(
+     `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+    ,-[packages/api/src/identity-evidence.ts:46:18]
+ 45 | export const v3Gate = Layer.succeed(Service, {
+ 46 |   resolve: () => ({ _tag: "Unresolved", reason: "missing" }) as Resolution,
+    :                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 47 | });
+    `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+    ,-[packages/api/test/retained-state.test.ts:20:15]
+ 19 | const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+ 20 | const today = "2030-01-15" as ServiceDay;
+    :               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 21 | const config = ConfigProvider.layer(
+    `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/retained-state.test.ts:27:57]
+ 26 | const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
+ 27 | const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+    :                                                         ^^^^^^^
+ 28 |   Effect.succeed(
+    `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+    ,-[packages/api/test/retained-state.test.ts:37:4]
+ 36 |   attributes: Record<string, unknown> = {},
+ 37 | ): unknown {
+    :    ^^^^^^^
+ 38 |   return {
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/retained-state.test.ts:36:15]
+ 35 |   at: number,
+ 36 |   attributes: Record<string, unknown> = {},
+    :               ^^^^^^^^^^^^^^^^^^^^^^^
+ 37 | ): unknown {
+    `----
+
+  x anti-slop(no-known-value-widening): The explicit unknown type on return value of `record` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+    ,-[packages/api/test/retained-state.test.ts:38:10]
+ 37 |     ): unknown {
+ 38 | ,->   return {
+ 39 | |       id: `opaque-${trip}`,
+ 40 | |       type: url.pathname === "/predictions" ? "prediction" : "schedule",
+ 41 | |       attributes: {
+ 42 | |         direction_id: Number(url.searchParams.get("filter[direction_id]")),
+ 43 | |         stop_sequence: 12,
+ 44 | |         arrival_time: new Date((at - 60) * 1000).toISOString(),
+ 45 | |         departure_time: new Date(at * 1000).toISOString(),
+ 46 | |         ...attributes,
+ 47 | |       },
+ 48 | |       relationships: {
+ 49 | |         route: { data: { type: "route", id: url.searchParams.get("filter[route]") } },
+ 50 | |         stop: { data: { type: "stop", id: url.searchParams.get("filter[stop]") } },
+ 51 | |         trip: { data: { type: "trip", id: trip } },
+ 52 | |       },
+ 53 | `->   };
+ 54 |     }
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/retained-state.test.ts:59:25]
+ 58 |   readonly at: number;
+ 59 |   readonly attributes?: Record<string, unknown>;
+    :                         ^^^^^^^^^^^^^^^^^^^^^^^
+ 60 | }
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/retained-state.test.ts:65:25]
+ 64 |   readonly day?: ServiceDay;
+ 65 |   readonly attributes?: Record<string, unknown>;
+    :                         ^^^^^^^^^^^^^^^^^^^^^^^
+ 66 | }
+    `----
+
+  x anti-slop(no-runtime-typeof): A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.
+     ,-[packages/api/test/retained-state.test.ts:128:18]
+ 127 |     const day = url.searchParams.get("filter[date]");
+ 128 |     const list = typeof schedules === "function" ? schedules(url) : schedules;
+     :                  ^^^^^^^^^^^^^^^^
+ 129 |     return reply(
+     `----
+
+  x anti-slop(no-known-value-widening): The explicit open dictionary type on assertion discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+     ,-[packages/api/test/retained-state.test.ts:708:21]
+ 707 |         at: referenceAt + 300,
+ 708 |         attributes: { schedule_relationship: "CANCELLED" } as Record<string, unknown>,
+     :                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 709 |       },
+     `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+     ,-[packages/api/test/retained-state.test.ts:708:21]
+ 707 |         at: referenceAt + 300,
+ 708 |         attributes: { schedule_relationship: "CANCELLED" } as Record<string, unknown>,
+     :                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 709 |       },
+     `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+     ,-[packages/api/test/retained-state.test.ts:708:63]
+ 707 |         at: referenceAt + 300,
+ 708 |         attributes: { schedule_relationship: "CANCELLED" } as Record<string, unknown>,
+     :                                                               ^^^^^^^^^^^^^^^^^^^^^^^
+ 709 |       },
+     `----
+
+  x anti-slop(require-safety-comment-for-type-assertion): This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.
+     ,-[packages/api/src/scheduled-outcomes.ts:273:47]
+ 272 |     const departureEvidence = new Map<string, DepartureEvidence>();
+ 273 |     const eventDay = (key: string): string => JSON.parse(key)[0] as string;
+     :                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 274 | 
+     `----
+
+  x anti-slop(no-known-value-widening): The explicit anonymous object type on binding `buffer` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+     ,-[packages/api/src/scheduled-outcomes.ts:590:41]
+ 589 |         // Select's buffered plan; each Prepared instance is request-local.
+ 590 |         const buffer: { plan?: Plan } = {};
+     :                                         ^^
+ 591 |         return {
+     `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/live-evidence.test.ts:39:9]
+ 38 | const setup = (
+ 39 |   body: unknown = feed(),
+    :         ^^^^^^^
+ 40 |   reference = at,
+    `----
+
+  x anti-slop(no-unsafe-dictionary-type): This dictionary's unknown value type gives callers no concrete value contract. Use an owner/schema-derived value type; parse external payloads before insertion.
+    ,-[packages/api/test/mbta-source.test.ts:15:15]
+ 14 | const record = (
+ 15 |   attributes: Record<string, unknown> = {},
+    :               ^^^^^^^^^^^^^^^^^^^^^^^
+ 16 |   type = "prediction",
+    `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/mbta-source.test.ts:40:25]
+ 39 | });
+ 40 | const response = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    :                         ^^^^^^^
+ 41 |   new Response(JSON.stringify(body), { status, headers });
+    `----
+
+  x anti-slop(no-unknown-parameters): Parameter `config` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/mbta-source.test.ts:43:48]
+ 42 | type Transport = Parameters<typeof HttpClient.make>[0];
+ 43 | const fixture = (transport: Transport, config: unknown = { MBTA_API_KEY: key }) =>
+    :                                                ^^^^^^^
+ 44 |   MbtaSource.layer.pipe(
+    `----
+
+  x anti-slop(no-unknown-parameters): Parameter `body` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+    ,-[packages/api/test/mbta-source.test.ts:48:22]
+ 47 |   );
+ 48 | const serve = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    :                      ^^^^^^^
+ 49 |   fixture((request) =>
+    `----
+
+  x anti-slop(no-runtime-typeof): A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.
+    ,-[packages/api/test/helpers/normalized-outcomes.ts:26:21]
+ 25 |           return {
+ 26 |             select: typeof outcomes === "function" ? outcomes : () => outcomes,
+    :                     ^^^^^^^^^^^^^^^
+ 27 |             commit: Effect.fn("NormalizedOutcomes.Test.commit")(() => Effect.void),
+    `----
+
+  x anti-slop(no-known-value-widening): The explicit open dictionary type on binding `semanticValues` discards known type evidence. Keep inference, validate with `satisfies`, or use a named owner contract.
+     ,-[packages/api/src/mbta-source.ts:193:92]
+ 192 |     }
+ 193 | ,-> const semanticValues: Readonly<Record<string, ReadonlyArray<string | number | boolean>>> = {
+ 194 | |     schedule_relationship: ["CANCELLED", "SKIPPED", "NO_DATA", "ADDED", "UNSCHEDULED"],
+ 195 | |     update_type: ["MID_TRIP", "AT_TERMINAL", "REVERSE_TRIP"],
+ 196 | |     revenue: ["REVENUE", "NON_REVENUE"],
+ 197 | |     pickup_type: [0, 1, 2, 3],
+ 198 | |     drop_off_type: [0, 1, 2, 3],
+ 199 | `-> };
+ 200 |     
+     `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+     ,-[packages/api/src/mbta-source.ts:329:28]
+ 328 |                 const json = yield* Effect.try({
+ 329 |                   try: (): unknown => JSON.parse(cached.body),
+     :                            ^^^^^^^
+ 330 |                   catch: () => problem("envelope"),
+     `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+     ,-[packages/api/src/mbta-source.ts:361:26]
+ 360 |               const json = yield* Effect.try({
+ 361 |                 try: (): unknown => JSON.parse(body + decoder.decode()),
+     :                          ^^^^^^^
+ 362 |                 catch: () => problem("envelope"),
+     `----
+
+  x anti-slop(no-conditional-empty-object-spread): This conditional spread hides property omission behind an empty object. Build the object in separate statements and add the property only when present.
+     ,-[packages/api/src/mbta-source.ts:430:17]
+ 429 |               observeInvalid({
+ 430 |                 ...(unresolved.length > 0 ? { unresolved } : {}),
+     :                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 431 |                 ...(uninterpreted.length > 0 ? { uninterpreted: true } : {}),
+     `----
+
+  x anti-slop(no-conditional-empty-object-spread): This conditional spread hides property omission behind an empty object. Build the object in separate statements and add the property only when present.
+     ,-[packages/api/src/mbta-source.ts:431:17]
+ 430 |                 ...(unresolved.length > 0 ? { unresolved } : {}),
+ 431 |                 ...(uninterpreted.length > 0 ? { uninterpreted: true } : {}),
+     :                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 432 |               });
+     `----
+
+  x anti-slop(no-unknown-parameters): Parameter `value` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.
+     ,-[packages/api/src/mbta-source.ts:448:41]
+ 447 |             // serializer can omit nil next; absence alone is not terminal evidence.
+ 448 |             const matchesPage = (value: unknown, offset: number): boolean => {
+     :                                         ^^^^^^^
+ 449 |               if (!Schema.is(text)(value)) return false;
+     `----
+
+  x anti-slop(no-unknown-returns): This function exposes `unknown` to its caller. Parse the value at its boundary and return a named domain type.
+    ,-[packages/api/src/node.ts:27:79]
+ 26 |   const pendingCloses = new Set<Promise<void>>();
+ 27 |   const trackClose = (resource: { once(event: "close", listener: () => void): unknown }) => {
+    :                                                                               ^^^^^^^
+ 28 |     const closed = new Promise<void>((resolve) => resource.once("close", resolve));
+    `----
+
+Found 0 warnings and 50 errors.
+Finished in 534ms on 30 files with 114 rules using 6 threads.
+error: script "lint" exited with code 1

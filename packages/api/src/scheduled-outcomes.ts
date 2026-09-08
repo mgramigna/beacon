@@ -85,10 +85,12 @@ interface PredictionTraversal {
   readonly revision: number;
 }
 interface RetainedExclusion {
+  readonly day: ServiceDay;
   readonly kind: "cancelled" | "skipped";
   readonly revision: number;
 }
 interface DepartureEvidence {
+  readonly day: ServiceDay;
   readonly departureAt: number;
   readonly revision: number;
 }
@@ -111,6 +113,9 @@ interface ServicePlan {
   readonly retained: Map<string, RetainedExclusion>;
   /** Established departure evidence, retained even before the departure passes. */
   readonly departures: Map<string, DepartureEvidence>;
+}
+interface SelectionBuffer {
+  plan?: Plan;
 }
 interface Plan {
   /** Supported dates at the selecting request's final reference instant. */
@@ -270,7 +275,6 @@ export const layer = Layer.effectContext(
      * schedules. Retention ends only at supported-date cleanup: an outage can
      * hide the later timetable longer than any departure display horizon. */
     const departureEvidence = new Map<string, DepartureEvidence>();
-    const eventDay = (key: string): string => JSON.parse(key)[0] as string;
 
     const predictionDue = (ref: SynchronizedRef.SynchronizedRef<PredictionScope>, nowS: number) => {
       const generation = SynchronizedRef.getUnsafe(ref).generation;
@@ -587,7 +591,7 @@ export const layer = Layer.effectContext(
         const capturedExclusions = new Map(exclusions);
         const capturedDepartures = new Map(departureEvidence);
         // Select's buffered plan; each Prepared instance is request-local.
-        const buffer: { plan?: Plan } = {};
+        const buffer: SelectionBuffer = {};
         return {
           select: (referenceAt: number) => {
             const supported = daysAt(referenceAt);
@@ -652,10 +656,10 @@ export const layer = Layer.effectContext(
               // Supported-date cleanup at the final reference instant: remove
               // obsolete timetable, exclusion and protection state together.
               const keepDay = new Set<string>(supported);
-              const keep = (key: string) => keepDay.has(eventDay(key));
-              for (const key of exclusions.keys()) if (!keep(key)) exclusions.delete(key);
-              for (const key of departureEvidence.keys())
-                if (!keep(key)) departureEvidence.delete(key);
+              for (const [key, retained] of exclusions)
+                if (!keepDay.has(retained.day)) exclusions.delete(key);
+              for (const [key, departure] of departureEvidence)
+                if (!keepDay.has(departure.day)) departureEvidence.delete(key);
               for (const [key] of timetableScopes) {
                 const day = key.slice(key.indexOf("|") + 1);
                 if (!keepDay.has(day)) timetableScopes.delete(key);
@@ -820,7 +824,7 @@ function selectService(input: {
     status: string | null;
     uncertainty: number | null;
   }
-  const groupedPredictions = new Map<string, MbtaSource.Fact[]>();
+  const groupedPredictions = new Map<string, { day: ServiceDay; facts: MbtaSource.Fact[] }>();
   const predictions = new Map<string, Prediction>();
 
   const conflictedPredictions = new Set<string>();
@@ -881,17 +885,24 @@ function selectService(input: {
       exclude(key, status === "CANCELLED" ? "cancelled" : "skipped", true);
       suppressed.set(key, status === "CANCELLED" ? "cancelled" : "skipped");
       input.plan.retained.set(key, {
+        day: resolution.serviceDay,
         kind: status === "CANCELLED" ? "cancelled" : "skipped",
         revision,
       });
       return;
     }
     const group = groupedPredictions.get(key);
-    if (group === undefined) groupedPredictions.set(key, [fact]);
-    else group.push(fact);
+    if (group === undefined)
+      groupedPredictions.set(key, { day: resolution.serviceDay, facts: [fact] });
+    else group.facts.push(fact);
   };
 
-  const processPredictionFact = (key: string, fact: MbtaSource.Fact, revision: number): void => {
+  const processPredictionFact = (
+    key: string,
+    day: ServiceDay,
+    fact: MbtaSource.Fact,
+    revision: number,
+  ): void => {
     const a = fact.source.attributes;
     const status = a.schedule_relationship ?? null;
     const departureAt = a.departure_time == null ? null : parse(a.departure_time);
@@ -938,7 +949,7 @@ function selectService(input: {
     if (previous !== undefined && revision < previous.revision) return;
     // Observe all eligible identified departures, not just the displayed top
     // three. Successful omission/expiry cannot erase a time witnessed earlier.
-    input.plan.departures.set(key, { departureAt, revision });
+    input.plan.departures.set(key, { day, departureAt, revision });
     if (departureAt < referenceAt) {
       exclude(key, "past_prediction", false);
       return;
@@ -974,7 +985,7 @@ function selectService(input: {
   // Reconcile the whole dated event before selection. Explicit negatives win
   // independent of page/record order; contradictory positives cannot keep the
   // first timestamp or reinsert it through a later duplicate.
-  for (const [key, facts] of groupedPredictions) {
+  for (const [key, { day, facts }] of groupedPredictions) {
     if (exclusions.has(key) || noPickup.has(key)) continue;
     const signatures = new Set(
       facts.map((fact) => {
@@ -993,7 +1004,7 @@ function selectService(input: {
     }
     const fact = facts[0];
     if (fact !== undefined && predictionGeneration !== undefined)
-      processPredictionFact(key, fact, predictionGeneration.revision);
+      processPredictionFact(key, day, fact, predictionGeneration.revision);
   }
 
   const degraded =

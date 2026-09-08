@@ -1,10 +1,11 @@
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ConfigProvider } from "effect";
 import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
-import { MbtaSource, type ServiceDay } from "../src/mbta-source.ts";
+import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { ScheduledOutcomes, TransitDiagnostics } from "../src/scheduled-outcomes.ts";
 import { SnapshotUnavailable } from "../src/schema.ts";
@@ -12,12 +13,12 @@ import type { ServiceOutcomes } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
-const today = "2030-01-15" as ServiceDay;
+const today = ServiceDay.make("2030-01-15");
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
 type Transport = Parameters<typeof HttpClient.make>[0];
-const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
+const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
 
 const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
   IdentityEvidence.synthetic((fact): Resolution => {
@@ -29,7 +30,7 @@ const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
 
 const evidence = datedEvidence({ "trip-65": today, "trip-gb": today });
 
-const record = (url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) => ({
+const record = (url: URL, trip: string, at: number, attributes: JsonObject = {}) => ({
   id: `opaque-${trip}`,
   type: url.pathname === "/predictions" ? "prediction" : "schedule",
   attributes: {
@@ -96,7 +97,7 @@ const testbed = (behavior?: (scope: string, attempt: number) => AttemptBehavior)
       counts.set(scope, attempt);
       const plan = behavior?.(scope, attempt) ?? {};
       const since = request.headers["if-modified-since"];
-      if (typeof since === "string") {
+      if (since !== undefined) {
         conditionalSeen++;
         conditionalSeenValues.push(since);
       }
@@ -127,8 +128,8 @@ const testbed = (behavior?: (scope: string, attempt: number) => AttemptBehavior)
         return linked.href;
       };
       const body = JSON.stringify(page(records, plan.next === true ? next() : null));
-      const headers: Record<string, string> = { ...plan.headers };
-      if (plan.lastModified !== undefined) headers["last-modified"] = plan.lastModified;
+      const headers = new Headers(plan.headers);
+      if (plan.lastModified !== undefined) headers.set("last-modified", plan.lastModified);
       if (plan.status !== undefined)
         return HttpClientResponse.fromWeb(
           request,
