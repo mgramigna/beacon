@@ -1,3 +1,4 @@
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -42,13 +43,13 @@ const client = (credential = key) =>
       ),
     ]),
   );
-const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
-const reply = (request: Parameters<Transport>[0], body: unknown = page(), status = 200) =>
+const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
 // Synthetic public V3 serializer inputs: predictions deliberately have NO service-day proof.
-function record(url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) {
+function record(url: URL, trip: string, at: number, attributes: JsonObject = {}) {
   return {
     id: `opaque-${trip}`,
     type: url.pathname === "/predictions" ? "prediction" : "schedule",

@@ -9,10 +9,12 @@ import {
 } from "effect/unstable/http";
 import { MbtaSource } from "../src/mbta-source.ts";
 
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
+
 const key = "synthetic-mbta-secret";
 // Source-backed serializer shapes, not recorded live fixtures. See the adjacent evidence note.
 const record = (
-  attributes: Record<string, unknown> = {},
+  attributes: JsonObject = {},
   type = "prediction",
   stop = "70120",
   route = "Green-B",
@@ -33,19 +35,22 @@ const record = (
     trip: { data: { type: "trip", id: "trip-1" } },
   },
 });
-const page = (data: unknown[] = [], next: string | null = null) => ({
+const page = (data: JsonWire[] = [], next: string | null = null) => ({
   data,
   links: { first: "ignored", last: "ignored", prev: null, next },
 });
-const response = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+const response = (body: JsonWire, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
 type Transport = Parameters<typeof HttpClient.make>[0];
-const fixture = (transport: Transport, config: unknown = { MBTA_API_KEY: key }) =>
+const fixture = (
+  transport: Transport,
+  config: { readonly MBTA_API_KEY?: string | null } = { MBTA_API_KEY: key },
+) =>
   MbtaSource.layer.pipe(
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(config))),
   );
-const serve = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+const serve = (body: JsonWire, status = 200, headers: Record<string, string> = {}) =>
   fixture((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, response(body, status, headers))),
   );

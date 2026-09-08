@@ -1,3 +1,4 @@
+import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -17,7 +18,7 @@ const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
 type Transport = Parameters<typeof HttpClient.make>[0];
-const page = (data: unknown[] = [], next: string | null = null) => ({ data, links: { next } });
+const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
 
 const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
   IdentityEvidence.synthetic((fact): Resolution => {
@@ -29,7 +30,7 @@ const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
 
 const evidence = datedEvidence({ "trip-65": today, "trip-gb": today });
 
-const record = (url: URL, trip: string, at: number, attributes: Record<string, unknown> = {}) => ({
+const record = (url: URL, trip: string, at: number, attributes: JsonObject = {}) => ({
   id: `opaque-${trip}`,
   type: url.pathname === "/predictions" ? "prediction" : "schedule",
   attributes: {

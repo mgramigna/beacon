@@ -6,8 +6,8 @@ import { SnapshotApi, SnapshotHandlersLive } from "./http.ts";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
 import { SnapshotApplication } from "./snapshot.ts";
 
-/** Offline composition only: callers must explicitly supply outcomes and configuration.
- * Finish requests and consume/cancel their bodies before awaiting dispose().
+/** Application composition: callers explicitly supply outcomes and configuration.
+ * Hosting roots choose their runtime adapter and own its lifecycle.
  */
 export const applicationLayer = <E>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
@@ -23,6 +23,9 @@ export const applicationLayer = <E>(
   return application;
 };
 
+/** Offline/test convenience adapter, preserving the public handler/dispose API.
+ * Finish requests and consume/cancel their bodies before awaiting dispose().
+ */
 export const makeWebHandler = <E>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
   auth: typeof DeviceAuth.layer = DeviceAuth.layer,

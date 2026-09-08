@@ -90,11 +90,13 @@ export const layer = Layer.effect(
                   }),
                 ),
               );
-              const json = yield* Effect.try({
-                try: (): unknown => JSON.parse(body + decoder.decode()),
+              return yield* Effect.try({
+                try: () => {
+                  const json: unknown = JSON.parse(body + decoder.decode());
+                  return Schema.decodeUnknownEffect(Feed)(json);
+                },
                 catch: unavailable,
-              });
-              return yield* Schema.decodeUnknownEffect(Feed)(json);
+              }).pipe(Effect.flatten);
             }),
           );
         }),

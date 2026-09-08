@@ -1,7 +1,8 @@
 import { Effect, Layer } from "effect";
+import { HttpRouter } from "effect/unstable/http";
 import { DeviceAuth } from "./auth.ts";
 import { Pipeline } from "./pipeline.ts";
-import { makeWebHandler } from "./web.ts";
+import { applicationLayer } from "./web.ts";
 
 /** Vercel Functions hosting entrypoint: the Web Standard `fetch` export.
  * Vercel's Node.js runtime detects this `index` module by name and routes
@@ -20,6 +21,9 @@ const outcomes = Layer.unwrap(
     Effect.map(Pipeline.modeOutcomes),
   ),
 );
-const web = makeWebHandler(outcomes, DeviceAuth.layer, { disableLogger: false });
+// The hosting root owns the runtime; web.ts supplies the application layer.
+const web = HttpRouter.toWebHandler(applicationLayer(outcomes, DeviceAuth.layer), {
+  disableLogger: false,
+});
 export const fetch = web.handler;
 export const dispose = web.dispose;
