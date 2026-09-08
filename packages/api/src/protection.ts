@@ -3,16 +3,29 @@ import { HttpApiSchema } from "effect/unstable/httpapi";
 
 /** Rejection of an authenticated request that exceeded the instance-local allowance.
  * The retry hint is the bounded, rounded wait until the next request is granted. */
-export class TooManyRequests extends Schema.TaggedError<TooManyRequests>()("TooManyRequests", {
-  retryAfterSeconds: Schema.Int,
-}) {}
+export class TooManyRequests extends Schema.TaggedError<TooManyRequests>()(
+  "TooManyRequests",
+  {
+    retryAfterSeconds: Schema.Int,
+  },
+  {
+    description:
+      "Authenticated polling allowance exhausted. Empty response body; wait at least Retry-After seconds before retrying.",
+  },
+) {}
 
 /** Wire declaration: empty 429 body carrying the Retry-After header. */
 export const response = TooManyRequests.pipe(
   HttpApiSchema.encodeToWithHeaders(
     {
       body: HttpApiSchema.Empty(429),
-      headers: { "retry-after": Schema.String },
+      headers: {
+        "retry-after": Schema.String.annotate({
+          description:
+            "Integer wait in seconds, encoded as a decimal string, until the next request allowance. This is a delay, not an HTTP date.",
+          examples: ["15"],
+        }),
+      },
     },
     {
       decode: ({ headers }) =>

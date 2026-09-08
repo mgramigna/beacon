@@ -1,11 +1,16 @@
 import { Config, Effect, Layer, Redacted, Schema } from "effect";
 import { HttpEffect, HttpServerResponse } from "effect/unstable/http";
-import { HttpApiMiddleware, HttpApiSecurity } from "effect/unstable/httpapi";
+import { HttpApiMiddleware, HttpApiSecurity, OpenApi } from "effect/unstable/httpapi";
 
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
   {},
-  { httpApiStatus: 401 },
+  {
+    httpApiStatus: 401,
+    identifier: "Unauthorized",
+    description:
+      "Missing, malformed or incorrect device key. Supply Authorization: Bearer <key>; no credential details are returned.",
+  },
 ) {}
 export class DeviceKeyConfigurationError extends Schema.TaggedError<DeviceKeyConfigurationError>()(
   "DeviceKeyConfigurationError",
@@ -14,7 +19,17 @@ export class DeviceKeyConfigurationError extends Schema.TaggedError<DeviceKeyCon
 
 export class Service extends HttpApiMiddleware.Service<Service>()("beacon/DeviceAuth", {
   error: Unauthorized,
-  security: { bearer: HttpApiSecurity.bearer },
+  security: {
+    bearer: HttpApiSecurity.bearer.pipe(
+      HttpApiSecurity.annotateMerge(
+        OpenApi.annotations({
+          format: "64 hexadecimal characters",
+          description:
+            "Provisioned 256-bit device key, encoded as exactly 64 hexadecimal characters (case-insensitive), not a JWT. Send only in Authorization: Bearer <key>. In Swagger Authorize, enter the key without the Bearer prefix. Never embed a shared production key in publicly distributed frontend code; use trusted device provisioning. Use HTTPS outside trusted loopback development.",
+        }),
+      ),
+    ),
+  },
 }) {}
 
 const isDeviceKey = (value: string) => value.length === 64 && /^[0-9a-fA-F]+$/.test(value);
