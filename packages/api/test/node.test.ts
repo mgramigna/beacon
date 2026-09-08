@@ -263,7 +263,7 @@ it.effect("explicit live mode serves the real Config-backed adapter offline", ()
       expect(ok.status).toBe(200);
       const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(ok.body);
       expect(snapshot.clock.referenceAt).toBe(referenceAt);
-      expect(upstream.calls()).toBe(12);
+      expect(upstream.calls()).toBe(13); // 12 V3 scopes plus the public dated-evidence feed
     }).pipe(Effect.scoped, Effect.provide(config({ MBTA_API_KEY: "synthetic-mbta-key" })));
   }),
 );

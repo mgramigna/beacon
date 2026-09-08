@@ -1,4 +1,4 @@
-import { Context, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { ServiceDay } from "./mbta-source.ts";
 import type { Fact } from "./mbta-source.ts";
 
@@ -9,7 +9,7 @@ import type { Fact } from "./mbta-source.ts";
 export type UnresolvedReason = "missing" | "ambiguous" | "conflict" | "expired";
 
 export type Resolution =
-  | { readonly _tag: "Resolved"; readonly serviceDay: ServiceDay }
+  | { readonly _tag: "Resolved"; readonly serviceDay: ServiceDay; readonly validUntil?: number }
   | { readonly _tag: "Unresolved"; readonly reason: UnresolvedReason };
 
 export interface Request {
@@ -21,6 +21,11 @@ export interface Request {
 }
 
 export interface Interface {
+  /** Capture a resolver over immutable evidence for a prepared request. Stateful
+   * providers must implement this; static providers may use resolve directly. */
+  readonly snapshot?: () => Interface["resolve"];
+  /** Optional acquisition under the coordinator's shared HTTP permit and deadline. */
+  readonly refresh?: (deadline: number) => Effect.Effect<void>;
   /**
    * Pure, synchronous resolution of one prediction fact's service day.
    * Implementations must fail closed: any missing, conflicting, ambiguous,

@@ -1,6 +1,7 @@
 import { Config, Layer } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/unstable/http";
 import { IdentityEvidence } from "./identity-evidence.ts";
+import { GtfsRtEvidence } from "./gtfs-rt-evidence.ts";
 import { MbtaSource } from "./mbta-source.ts";
 import { ScheduledOutcomes } from "./scheduled-outcomes.ts";
 import { engineEvidence, FixtureTransport } from "./source-fixtures.ts";
@@ -17,7 +18,8 @@ import { engineEvidence, FixtureTransport } from "./source-fixtures.ts";
  * - engine: same fixture transport plus a clearly labeled synthetic
  *   dated-evidence provider, so prediction rules whose identity the current
  *   V3 facts cannot establish can still be demonstrated.
- * - live: Config-backed MBTA_API_KEY and the version-pinned adapter. Missing
+ * - live: Config-backed MBTA_API_KEY, the version-pinned V3 adapter and
+ *   public GTFS-RT dated evidence (no credentials sent to the feed). Missing
  *   or invalid live configuration fails closed; a key alone never selects
  *   this mode, and failures never silently fall back to fixtures.
  */
@@ -50,8 +52,8 @@ export const liveOutcomes = (
 ) =>
   ScheduledOutcomes.layer.pipe(
     Layer.provide(MbtaSource.layer),
+    Layer.provide(GtfsRtEvidence.layer),
     Layer.provide(transport),
-    Layer.provide(IdentityEvidence.v3Gate),
   );
 
 /** Explicit mode selection. Presence of an MBTA key alone must not switch

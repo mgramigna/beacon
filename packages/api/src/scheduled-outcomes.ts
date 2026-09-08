@@ -157,8 +157,8 @@ interface Plan {
  * instance's suppression evidence is expected to win in any deployment, and
  * multi-instance suppression is out of scope. Independent per-service
  * available/empty/unavailable outcomes are preserved within every response.
- * Live composition still uses the unresolved V3 evidence gate; dated prediction
- * scenarios remain explicitly synthetic.
+ * Live composition acquires dated GTFS-RT evidence under these same bounds;
+ * fixture gating and explicitly synthetic engine scenarios remain separate.
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -526,7 +526,8 @@ export const layer = Layer.effectContext(
         // Each adapter lookup runs pages serially and holds exactly one
         // instance-wide upstream permit, so at most three MBTA HTTP requests
         // (including body reads) are ever in flight across callers, kinds and
-        // pages. 12 scopes * 2 pages = 24 requests per cold refresh.
+        // pages. 12 V3 scopes * 2 pages + one GTFS-RT feed = 25 requests
+        // per cold live refresh (fixture/engine remain at 24).
         // All predictions get first opportunity; queued work shares the original
         // deadline. Request-local hints record invalid-record observations from
         // traversals whose generation was never installed (interrupted or
@@ -555,6 +556,10 @@ export const layer = Layer.effectContext(
               due.push(refreshTimetableTask(service, day, deadline, observeHint(service)));
           }
         }
+        // The optional live feed shares the same global permits and deadline.
+        // Queue after V3 so a feed outage cannot block scheduled fallback.
+        if (evidence.refresh !== undefined)
+          due.push(runWithPermit("gtfs-rt", deadline, evidence.refresh(deadline)));
         // Do not wait for a prediction-phase barrier: one hung prediction must not
         // prevent other workers from acquiring independent scheduled fallbacks.
         const work = Effect.forEach(due, (refreshEffect) => refreshEffect, {
@@ -566,6 +571,21 @@ export const layer = Layer.effectContext(
         // Completed independent lookups survive; unfinished positive facts never escape.
         const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
         yield* work.pipe(Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.void }));
+        // Capture together without yielding: selection must not observe another
+        // request's refresh or commit. Generations and retained values are replaced,
+        // never mutated; copying their stores preserves this prepared view.
+        const predictions = new Map(
+          [...predictionScopes].map(([key, ref]) => [key, SynchronizedRef.getUnsafe(ref)]),
+        );
+        const timetables = new Map(
+          [...timetableScopes].map(([key, ref]) => [
+            key,
+            SynchronizedRef.getUnsafe(ref).generation,
+          ]),
+        );
+        const capturedEvidence = { resolve: evidence.snapshot?.() ?? evidence.resolve };
+        const capturedExclusions = new Map(exclusions);
+        const capturedDepartures = new Map(departureEvidence);
         // Select's buffered plan; each Prepared instance is request-local.
         const buffer: { plan?: Plan } = {};
         return {
@@ -576,9 +596,7 @@ export const layer = Layer.effectContext(
               perService: new Map(),
             };
             const selectOne = (service: MbtaSource.FixedService): ServiceOutcome => {
-              const { generation, truncated } = SynchronizedRef.getUnsafe(
-                predictionScopes.get(service)!,
-              );
+              const { generation, truncated } = predictions.get(service)!;
               const servicePlan: ServicePlan = {
                 reinstate: new Map(),
                 retained: new Map(),
@@ -590,16 +608,13 @@ export const layer = Layer.effectContext(
                 prediction: generation,
                 truncated,
                 hintInvalid: hints.has(service),
-                timetableAt: (day) => {
-                  const ref = timetableScopes.get(`${service}|${day}`);
-                  return ref === undefined ? undefined : SynchronizedRef.getUnsafe(ref).generation;
-                },
+                timetableAt: (day) => timetables.get(`${service}|${day}`),
                 supported,
                 referenceAt,
-                evidence,
+                evidence: capturedEvidence,
                 plan: servicePlan,
-                retainedExclusions: exclusions,
-                departureEvidence,
+                retainedExclusions: capturedExclusions,
+                departureEvidence: capturedDepartures,
               });
             };
             const outcomes = {
@@ -795,8 +810,8 @@ function selectService(input: {
   for (const [key, departure] of input.departureEvidence)
     if (departure.departureAt < referenceAt) suppressed.set(key, "past");
 
-  // Established prediction events. Live V3 predictions stay unresolved; a
-  // resolved day requires explicit evidence, never candidate-count inference.
+  // Established prediction events. A resolved day requires explicit dated
+  // evidence (GTFS-RT in live mode), never candidate-count inference.
   interface Prediction {
     departureAt: number;
     arrivalAt: number | null;
@@ -826,6 +841,7 @@ function selectService(input: {
     if (previous === undefined || (!previous.persistent && persistent))
       exclusions.set(key, { kind, persistent });
   };
+  const evidenceValidity = new Map<string, number>();
   const collectPredictionFact = (fact: MbtaSource.Fact, revision: number): void => {
     // Unknown semantic evidence or failed scope matching stays unknown, never
     // reinterpreted as known eligibility.
@@ -851,6 +867,11 @@ function selectService(input: {
       return;
     }
     const key = eventKey(resolution.serviceDay, trip, stop, stopSequence);
+    if (resolution.validUntil !== undefined)
+      evidenceValidity.set(
+        key,
+        Math.min(evidenceValidity.get(key) ?? Infinity, resolution.validUntil),
+      );
     // The evidence provider has dated this trip/stop/sequence event; timetable
     // rows for the same key on other days are not additional simultaneous events.
     resolvedDays.set(keyless, resolution.serviceDay);
@@ -1011,7 +1032,10 @@ function selectService(input: {
           departureAt: chosen.departureAt,
           source: chosen.source,
           validatedAt: predictionGeneration!.validatedAt,
-          validUntil: predictionGeneration!.validatedAt + predictionValidity,
+          validUntil: Math.min(
+            predictionGeneration!.validatedAt + predictionValidity,
+            evidenceValidity.get(key) ?? Infinity,
+          ),
           flags: withStaleFlag(chosen.flags),
         }
       : {
@@ -1033,7 +1057,10 @@ function selectService(input: {
       departureAt: chosen.departureAt,
       source: chosen.source,
       validatedAt: predictionGeneration!.validatedAt,
-      validUntil: predictionGeneration!.validatedAt + predictionValidity,
+      validUntil: Math.min(
+        predictionGeneration!.validatedAt + predictionValidity,
+        evidenceValidity.get(key) ?? Infinity,
+      ),
       flags: withStaleFlag(chosen.flags),
     };
     if (departure.departureAt < referenceAt || departure.departureAt > referenceAt + horizon)
