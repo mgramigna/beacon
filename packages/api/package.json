@@ -2,9 +2,6 @@
   "name": "@beacon/api",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
     "dev": "node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts",
     "dev:engine": "BEACON_MODE=engine node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts",
