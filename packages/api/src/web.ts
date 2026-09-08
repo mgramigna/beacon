@@ -1,6 +1,6 @@
 import { Layer } from "effect";
 import { HttpRouter, HttpServer } from "effect/unstable/http";
-import { HttpApiBuilder } from "effect/unstable/httpapi";
+import { HttpApiBuilder, HttpApiSwagger } from "effect/unstable/httpapi";
 import { DeviceAuth } from "./auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "./http.ts";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
@@ -15,7 +15,8 @@ export const applicationLayer = <E>(
 ) => {
   const snapshot = SnapshotApplication.layer.pipe(Layer.provide(outcomes));
   const handlers = SnapshotHandlersLive.pipe(Layer.provide(snapshot), Layer.provide(auth));
-  const application = HttpApiBuilder.layer(SnapshotApi).pipe(
+  const application = HttpApiBuilder.layer(SnapshotApi, { openapiPath: "/openapi.json" }).pipe(
+    Layer.merge(HttpApiSwagger.layer(SnapshotApi, { path: "/docs" })),
     Layer.provide(handlers),
     Layer.provide(HttpServer.layerServices),
   );

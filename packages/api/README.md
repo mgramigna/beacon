@@ -54,6 +54,15 @@ curl --fail-with-body --header "Authorization: Bearer ${DEVICE_KEY:?set DEVICE_K
 
 Avoid shell tracing and verbose curl output, which can expose authorization headers.
 
+### API documentation
+
+With the local server running, open:
+
+- [Swagger UI](http://127.0.0.1:3000/docs) at `/docs` to browse the API and try requests.
+- [OpenAPI JSON](http://127.0.0.1:3000/openapi.json) at `/openapi.json` to download the generated OpenAPI 3.1 contract for frontend tooling.
+
+Use your configured port if different from 3000. Both documentation routes are intentionally public (no bearer key required) and generated from `SnapshotApi`; they do not fetch transit data. Snapshot requests still require authentication. For Swagger's **Authorize** dialog, enter only your local nonproduction device key; never share the key with the specification. Documentation routes do not remove the server's startup configuration requirements.
+
 ## Troubleshooting
 
 - **401** — the bearer key is absent, malformed, or wrong. Keys are exactly 64 hexadecimal characters. Invalid credentials never reach cached data or the MBTA; check that the server's `.env` and your shell agree, then restart the listener.
