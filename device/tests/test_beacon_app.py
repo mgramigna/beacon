@@ -38,10 +38,12 @@ def snapshot(reference=1736956800, count=3):
                        source=source, validatedAt=reference,
                        validUntil=reference + 86400, flags=[])
                   for i, source in enumerate(('predicted', 'estimated', 'scheduled'))][:count]
+    bus_departures = [dict(item, departureAt=item['departureAt'] + 120)
+                      for item in departures]
     return dict(version=1, clock=dict(referenceAt=reference, utcOffsetSeconds=-18000),
                 services=dict(green_b_inbound=dict(state='available', reasons=[], departures=departures),
                               green_b_outbound=dict(state='empty', reasons=[], departures=[]),
-                              **{'65_inbound': dict(state='unavailable', reasons=['lookup_failed'], departures=[])}))
+                              **{'65_inbound': dict(state='available', reasons=[], departures=bus_departures)}))
 
 
 def response(value):
@@ -72,7 +74,9 @@ class ProductionTest(unittest.TestCase):
         self.assertTrue(controller.accepted)
         self.assertIsNone(action)
         self.assertEqual(hashlib.sha256(frame).hexdigest(), GOLDENS[2])
-        self.assertEqual(controller.step(120000), (frame, None))
+        cycled, action = controller.step(120000)
+        self.assertIsNone(action)
+        self.assertNotEqual(cycled, frame)
 
     def test_failed_complete_outcome_does_not_retry(self):
         controller = Controller()
@@ -82,6 +86,49 @@ class ProductionTest(unittest.TestCase):
         self.assertFalse(controller.accepted)
         self.assertEqual(controller.step(120000), (starting, None))
         self.assertFalse(controller.accepted)
+
+    def test_two_service_cycle_and_tick_wrap(self):
+        controller = Controller()
+        accepted_at = (1 << 29) - 4000
+        green, _ = controller.step(accepted_at, response(snapshot()))
+        self.assertEqual(hashlib.sha256(green).hexdigest(), GOLDENS[2])
+
+        before_cycle, _ = controller.step((accepted_at + 7999) % (1 << 29))
+        bus, _ = controller.step((accepted_at + 8000) % (1 << 29))
+        green_again, _ = controller.step((accepted_at + 16000) % (1 << 29))
+        self.assertEqual(before_cycle, green)
+        self.assertNotEqual(bus, green)
+        self.assertEqual(green_again, green)
+        self.assertEqual(
+            hashlib.sha256(bus).hexdigest(),
+            '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337',
+        )
+
+    def test_bus_golden_frames(self):
+        cases = [snapshot(count=count) for count in (1, 2, 3)]
+        for instant in (1741503540, 1741503600, 1762063140, 1762063200):
+            # Bus fixtures are two minutes later than Green-B fixtures.
+            cases.append(snapshot(reference=instant - 183, count=1))
+        actual = []
+        for value in cases:
+            controller = Controller()
+            controller.step(0, response(value))
+            frame, _ = controller.step(8000)
+            actual.append(hashlib.sha256(frame).hexdigest())
+        self.assertEqual(actual, BUS_GOLDENS)
+
+    def test_outbound_is_valid_but_never_displayed(self):
+        value = snapshot()
+        value['services']['green_b_outbound'] = copy.deepcopy(
+            value['services']['green_b_inbound'])
+        controller = Controller()
+        green, _ = controller.step(0, response(value))
+        bus, _ = controller.step(8000)
+        self.assertTrue(controller.accepted)
+        self.assertEqual(hashlib.sha256(green).hexdigest(), GOLDENS[2])
+        self.assertEqual(
+            hashlib.sha256(bus).hexdigest(),
+            '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337')
 
     def test_row_geometry(self):
         frame, _ = Controller().step(0, response(snapshot()))
@@ -231,6 +278,16 @@ class ProductionTest(unittest.TestCase):
         controller.step(0, value)
         self.assertTrue(controller.accepted)
 
+
+BUS_GOLDENS = [
+    '78dfcac14c38f947fbf0eda76b5b53f12e8c73b2ffcfa3e3d4dbf004f2b6f8db',
+    '099452b9f3c31ec674ba74e831bc9abfeafe4b501634eb4aba45f144ca584f6e',
+    '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337',
+    '56659bf08a36f51e2c5a2d5b5f46c89b6ec4b9df129ace953b023788b8d1792b',
+    '40daac01595d31ccea846b13bc7f568bbc7f8ac52e8f2dcc3fa6087f39548870',
+    '56659bf08a36f51e2c5a2d5b5f46c89b6ec4b9df129ace953b023788b8d1792b',
+    '634425c0aeb70688df945aa3bf7c3696d27caf445ca6a751bdea00ea61a5a783',
+]
 
 GOLDENS = ['00b22429bce2c0939b88da884470369c84fcd477893d3e31874912318b8c2cb1', '57d0cb526f2a720ce08879c9353bbf75a11eb8a57b2abfdd935847f930a0388a', 'be4c6cfd10ab9356c6a57fba058ee326593ffb5cb2922817eb4ede49e17583a6', 'c85338f0706d68d2ae22b096d85c1c01a9043558b3f4f1d23197d2df81960733', '46307ad214ecde2835d946375d8b27a2dd10ddb519e3d11e1fe8733ba30f6618', '598c2e50bca28deefaab980c0742a87fdefe5d5dc301fba9c80fb83c9927aff7', 'ca1fd53db49332f179d7d9f4ccccf7326ffc0e46f628ef8b0cb423edbdc6094b', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', '1a871d56abedf91c0963bfb05e943a1e61ca057e91b47e80821c380f28d9d401', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', 'b3ec4068ed5992b75cc40078cf8673a6fc37b52a5dc7121f524b741c150615a4']
 

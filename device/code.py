@@ -7,6 +7,7 @@ import board
 import displayio
 import framebufferio
 import rgbmatrix
+from adafruit_ticks import ticks_ms
 
 from beacon_app import HEIGHT, WIDTH, PALETTE, Controller
 from beacon_network import fetch
@@ -54,22 +55,29 @@ def copy_frame(bitmap, frame):
 def main():
     bitmap = make_display()
     controller = Controller()
-    frame, action = controller.step(0)
+    frame, action = controller.step(ticks_ms())
     copy_frame(bitmap, frame)
+    shown_frame = frame
     print("BEACON_STATE STARTING")
     if action == "fetch":
         started = time.monotonic()
         outcome = fetch()
-        frame, _action = controller.step(0, outcome)
+        frame, _action = controller.step(ticks_ms(), outcome)
         copy_frame(bitmap, frame)
+        shown_frame = frame
         print("BEACON_FETCH", "ACCEPTED" if controller.accepted else "REJECTED",
               "elapsed_ms", int((time.monotonic() - started) * 1000))
         outcome = None
         gc.collect()
         print("BEACON_MEMORY free", gc.mem_free())
-    # This milestone fetches once; continuous clock/polling arrives separately.
+    # Networking remains one-shot at this milestone, but the accepted snapshot
+    # continuously alternates between its two selected Service screens.
     while True:
-        time.sleep(1)
+        frame, _action = controller.step(ticks_ms())
+        if frame is not shown_frame:
+            copy_frame(bitmap, frame)
+            shown_frame = frame
+        time.sleep(0.1)
 
 
 main()

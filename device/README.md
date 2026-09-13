@@ -1,10 +1,10 @@
 # Beacon device application
 
-Production boot uses `code.py`, `beacon_app.py`, and `beacon_network.py`. It initializes the proven 64×32 two-bit framebuffer, displays `STARTING`, then makes one authenticated production snapshot request. The hardware-independent controller validates all three Services before rendering Green-B inbound. Invalid settings or a failed first fetch leave `STARTING` running safely.
+Production boot uses `code.py`, `beacon_app.py`, and `beacon_network.py`. It initializes the proven 64×32 two-bit framebuffer, displays `STARTING`, then makes one authenticated production snapshot request. The hardware-independent controller validates all three Services before alternating Green-B inbound and route 65 inbound every eight seconds. Green-B outbound is accepted but not displayed. Invalid settings or a failed first fetch leave `STARTING` running safely.
 
-This #39 milestone is a one-shot display: minutes are calculated at receipt using `referenceAt + 3` seconds and **do not advance afterward**. Do not use the frozen display for travel decisions. Continuous clocks, polling, recovery, and aging are subsequent work. No historical measurement probes run at boot.
+This #40 milestone is still a one-shot fetch: minutes are calculated at receipt using `referenceAt + 3` seconds and **do not advance afterward**. Do not use the frozen display for travel decisions. Continuous clocks, polling, recovery, and aging are subsequent work. No historical measurement probes run at boot.
 
-The selected three-row layout uses a compact 3×5 font, green `GREEN B` / `IN` header, minutes left, Eastern absolute time right (`A`/`P`), and two-pixel left source bars. Blue means predicted or estimated; amber means Scheduled fallback, not guaranteed operation. Eastern formatting uses modern US DST rules (2007 onward), separately for each Departure instant.
+The selected three-row layout uses a compact 3×5 font, green `GREEN B` or yellow `BUS 65` with `IN` in the header, minutes left, Eastern absolute time right (`A`/`P`), and two-pixel left source bars. Blue means predicted or estimated; amber means Scheduled fallback, not guaranteed operation. Eastern formatting uses modern US DST rules (2007 onward), separately for each Departure instant.
 
 ## Pinned platform
 
@@ -46,8 +46,8 @@ Deployment refuses an absent/non-CircuitPython/unwritable volume and insufficien
 Deployment now makes an authenticated production request; obtain owner authorization before deploying. Keep existing board settings in place (deployment preserves them).
 
 1. Attach a serial monitor, deploy, and press Reset once. Expect `BEACON_STATE STARTING`, then `BEACON_FETCH ACCEPTED elapsed_ms …` and `BEACON_MEMORY free …`.
-2. Verify `GREEN B` and `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. A valid empty/unavailable outcome instead displays an honest message.
-3. Report legibility at 5–15 feet, perceived blue versus amber, brightness, and any clipped/overlapping text. A photograph is useful; exclude credentials from the frame.
+2. Verify `GREEN B` and `BUS 65` alternate about every eight seconds. Each screen should show `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. A valid empty/unavailable outcome instead displays an honest message.
+3. From approximately 5–15 feet and again in evening lighting, report text legibility, whether blue and amber bars are distinct, whether green and bus yellow are distinct, brightness comfort, cadence comfort, and any clipped/overlapping text. A photograph is useful; exclude credentials from the frame.
 4. Observe for at least two minutes, then cold boot and confirm another accepted fetch. Report flicker, random pixels, resets, unusual noise, and heating. Disconnect panel AC immediately if any electrical or thermal concern appears.
 5. Share only the fixed `BEACON_*` diagnostics above, never settings or credentials. Record results in `bring-up-log.md`.
 

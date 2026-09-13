@@ -1,5 +1,18 @@
 # MatrixPortal S3 bring-up log
 
+## Issue #40 — two-Service cycling display
+
+Status: owner-authorized deployment and physical acceptance passed on 2026-09-13.
+
+- USB deployment completed and preserved existing device settings.
+- Green-B inbound and route 65 inbound both rendered from the production snapshot and alternated automatically.
+- The owner reviewed both screens from approximately 5–15 feet in evening lighting and reported that text was legible, the green and bus-yellow headers were distinct, blue and amber source bars were distinguishable, and brightness was comfortable.
+- The initial eight-second cadence was comfortable and remains unchanged (`CYCLE_MS = 8000`).
+- The fixed two-bit palette remains black `0x000000`, status red `0x400000`, Green-B green `0x004000`, white `0x808080`, prediction blue `0x000040`, Scheduled amber `0x804000`, bus yellow `0x404000`, and dim text `0x404040`.
+- The owner reported no clipping, flicker, resets, unusual noise, or heating during the review.
+- A soft reboot produced `BEACON_STATE STARTING`, `BEACON_FETCH ACCEPTED elapsed_ms 1293`, and `BEACON_MEMORY free 2025216`.
+- Host verification: 26 device tests plus standalone syntax/import/secret checks passed; root formatting, lint, typecheck, and 301 tests passed before deployment.
+
 ## Issue #39 — first production Green-B screen
 
 Status: owner-authorized board fetch, visual check, and cold boot passed. Serial heap/timing capture was not obtained for this run.

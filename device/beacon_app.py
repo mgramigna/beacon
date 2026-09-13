@@ -40,9 +40,11 @@ def starting_frame():
 
 
 # Palette indices are the adapter contract; two-bit refers to RGB depth, not
-# the number of indexed colors. Keep STARTING's original red unchanged.
-PALETTE = (0x000000, 0x400000, 0x004000, 0x404040, 0x000040, 0x404000)
-GREEN, WHITE, BLUE, AMBER = 2, 3, 4, 5
+# the number of indexed colors. Values are intentionally sparse and dim for
+# the indoor panel. Keep STARTING's original red unchanged.
+PALETTE = (0x000000, 0x400000, 0x004000, 0x808080,
+           0x000040, 0x804000, 0x404000, 0x404040)
+RED, GREEN, WHITE, BLUE, AMBER, BUS_YELLOW, DIM = range(1, 8)
 MAX_BODY = 4096
 SERVICES = ('green_b_inbound', 'green_b_outbound', '65_inbound')
 REASONS = ('estimated', 'scheduled', 'stale', 'delayed_uncertain',
@@ -187,11 +189,24 @@ def _local_time(seconds):
     return '%d:%02d%s' % (hour % 12 or 12, local // 60 % 60, 'A' if hour < 12 else 'P')
 
 
-def _service_frame(snapshot):
+DISPLAY_SERVICES = (
+    ('green_b_inbound', 'GREEN B', GREEN),
+    ('65_inbound', 'BUS 65', BUS_YELLOW),
+)
+CYCLE_MS = 8000
+TICKS_PERIOD = 1 << 29
+
+
+def _ticks_since(now, then):
+    return (now - then) % TICKS_PERIOD
+
+
+def _service_frame(snapshot, service_index):
     pixels = bytearray(WIDTH * HEIGHT)
-    _small(pixels, 'GREEN B', 1, 1, GREEN)
-    _small(pixels, 'IN', 56, 1, GREEN)
-    service = snapshot['services']['green_b_inbound']
+    key, label, header_color = DISPLAY_SERVICES[service_index]
+    _small(pixels, label, 1, 1, header_color)
+    _small(pixels, 'IN', 56, 1, header_color)
+    service = snapshot['services'][key]
     if service['state'] != 'available':
         lines = ('NO DEPARTURES', 'NEXT 90 MIN') if service['state'] == 'empty' else ('NO DATA FOR', 'THIS LINE')
         for y, text in zip((13, 21), lines):
@@ -212,7 +227,7 @@ def _service_frame(snapshot):
 
 
 class Controller:
-    """One-shot production fetch. Polling/clock advancement belong to issue 40.
+    """Render two cycling Services from one accepted production snapshot.
 
     Outcomes contain status, headers, and raw body bytes, or a failure marker.
     accepted is None before an outcome and a bool for the last supplied outcome.
@@ -220,12 +235,15 @@ class Controller:
 
     def __init__(self):
         self._frame = starting_frame()
+        self._snapshot = None
+        self._last_step_ms = 0
+        self._cycle_elapsed_ms = 0
+        self._service_index = 0
         self._requested = False
         self.accepted = None
 
     def step(self, now_ms, outcome=None):
         """Return (complete indexed frame, 'fetch' or None)."""
-        del now_ms
         action = None
         if not self._requested:
             self._requested = True
@@ -235,10 +253,22 @@ class Controller:
             self.accepted = False
             try:
                 snapshot = _snapshot(outcome)
-                frame = _service_frame(snapshot)
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
             else:
-                self._frame = frame
+                self._snapshot = snapshot
+                self._last_step_ms = now_ms
+                self._cycle_elapsed_ms = 0
+                self._service_index = 0
+                self._frame = _service_frame(snapshot, 0)
                 self.accepted = True
+        if self._snapshot is not None:
+            elapsed = _ticks_since(now_ms, self._last_step_ms)
+            self._last_step_ms = now_ms
+            cycle_length = CYCLE_MS * len(DISPLAY_SERVICES)
+            self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
+            service_index = self._cycle_elapsed_ms // CYCLE_MS
+            if service_index != self._service_index:
+                self._service_index = service_index
+                self._frame = _service_frame(self._snapshot, service_index)
         return self._frame, action
