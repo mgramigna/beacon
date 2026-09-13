@@ -1,6 +1,10 @@
-# Beacon device shell
+# Beacon device application
 
-This directory contains the production CircuitPython application for the Adafruit MatrixPortal S3 and the historical bring-up probes. Production boot consists only of `code.py` and `beacon_app.py`; it initializes the proven 64×32, two-bit framebuffer and displays the deterministic `STARTING` frame. It performs no measurement probes or network requests yet.
+Production boot uses `code.py`, `beacon_app.py`, and `beacon_network.py`. It initializes the proven 64×32 two-bit framebuffer, displays `STARTING`, then makes one authenticated production snapshot request. The hardware-independent controller validates all three Services before rendering Green-B inbound. Invalid settings or a failed first fetch leave `STARTING` running safely.
+
+This #39 milestone is a one-shot display: minutes are calculated at receipt using `referenceAt + 3` seconds and **do not advance afterward**. Do not use the frozen display for travel decisions. Continuous clocks, polling, recovery, and aging are subsequent work. No historical measurement probes run at boot.
+
+The selected three-row layout uses a compact 3×5 font, green `GREEN B` / `IN` header, minutes left, Eastern absolute time right (`A`/`P`), and two-pixel left source bars. Blue means predicted or estimated; amber means Scheduled fallback, not guaranteed operation. Eastern formatting uses modern US DST rules (2007 onward), separately for each Departure instant.
 
 ## Pinned platform
 
@@ -16,7 +20,7 @@ Re-download the UF2 and bundle only from their recorded official sources and ver
 
 ## Local settings
 
-`settings.toml.example` is a value-free key list. Copy it to `device/settings.toml`, uncomment each key, and enter quoted values. The completed file is ignored by Git and is copied only when the board has no `settings.toml`; deployment never replaces existing device settings. Neither checks nor boot diagnostics read or print setting values.
+`settings.toml.example` is a value-free key list. Copy it to `device/settings.toml`, uncomment each key, and enter quoted values. The completed file is ignored by Git and is copied only when the board has no `settings.toml`; deployment never replaces existing device settings. Boot reads settings but never prints their values; checks do not read local settings. The device key must be 64 hexadecimal characters. Wi-Fi must use the board-supported 2.4 GHz network.
 
 ## Check
 
@@ -39,4 +43,16 @@ Deployment refuses an absent/non-CircuitPython/unwritable volume and insufficien
 
 ## Physical acceptance
 
-After deployment, press Reset once and then perform one cold boot. Confirm both runs settle on a steady dim-red `STARTING` screen. Observe for at least two minutes and report: text appearance, flicker or random pixels, resets, smell, sparking, unusual noise, and heating. Disconnect panel AC immediately if any electrical or thermal concern appears; do not share `settings.toml` or credential values in diagnostics.
+Deployment now makes an authenticated production request; obtain owner authorization before deploying. Keep existing board settings in place (deployment preserves them).
+
+1. Attach a serial monitor, deploy, and press Reset once. Expect `BEACON_STATE STARTING`, then `BEACON_FETCH ACCEPTED elapsed_ms …` and `BEACON_MEMORY free …`.
+2. Verify `GREEN B` and `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. A valid empty/unavailable outcome instead displays an honest message.
+3. Report legibility at 5–15 feet, perceived blue versus amber, brightness, and any clipped/overlapping text. A photograph is useful; exclude credentials from the frame.
+4. Observe for at least two minutes, then cold boot and confirm another accepted fetch. Report flicker, random pixels, resets, unusual noise, and heating. Disconnect panel AC immediately if any electrical or thermal concern appears.
+5. Share only the fixed `BEACON_*` diagnostics above, never settings or credentials. Record results in `bring-up-log.md`.
+
+## Network boundary
+
+Requests use the fixed production snapshot URL, no redirects, identity encoding, connection close, and the proven two-second per-operation timeout (not a two-second whole-fetch deadline). TLS uses the default verified context plus the pinned GTS Root R1 anchor; trust-chain and hostname verification remain enabled. Responses and the dedicated socket pool are cleaned up on every path.
+
+The shared validator requires status 200, JSON/optional UTF-8 charset, a positive decimal content length at most 4096, no encoding headers, and an exact delivered-body length. The Requests library frames reads by Content-Length and normalizes headers: surplus wire bytes and overwritten duplicate headers are not observable at this seam. Closing the dedicated pool prevents reuse of surplus bytes. This preserves the previously accepted fixed-origin probe boundary rather than claiming a separate raw-wire HTTP parser.

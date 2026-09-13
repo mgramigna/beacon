@@ -9,13 +9,19 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PRODUCTION_FILES = (ROOT / "code.py", ROOT / "beacon_app.py")
+PRODUCTION_FILES = tuple(ROOT / name for name in ("code.py", "beacon_app.py", "beacon_network.py"))
 CIRCUITPYTHON_MODULES = {
     "board",
     "displayio",
     "framebufferio",
     "rgbmatrix",
     "time",
+    "gc",
+    "json",
+    "os",
+    "socketpool",
+    "ssl",
+    "wifi",
 }
 LOCAL_MODULES = {path.stem for path in PRODUCTION_FILES}
 SECRET_FILE_NAMES = {"settings.toml", "secrets.py"}
@@ -40,7 +46,8 @@ def check_syntax():
 
 
 def check_imports():
-    allowed = CIRCUITPYTHON_MODULES | LOCAL_MODULES
+    vendored = {path.stem for path in (ROOT / "lib").glob("*.mpy")}
+    allowed = CIRCUITPYTHON_MODULES | LOCAL_MODULES | vendored
     for source in PRODUCTION_FILES:
         tree = ast.parse(source.read_text(), filename=str(source))
         for node in ast.walk(tree):

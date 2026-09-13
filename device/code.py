@@ -1,5 +1,6 @@
-"""Production CircuitPython entry point for Beacon's display shell."""
+"""Production CircuitPython entry point for Beacon's first snapshot display."""
 
+import gc
 import time
 
 import board
@@ -7,10 +8,10 @@ import displayio
 import framebufferio
 import rgbmatrix
 
-from beacon_app import HEIGHT, WIDTH, Controller
+from beacon_app import HEIGHT, WIDTH, PALETTE, Controller
+from beacon_network import fetch
 
 BIT_DEPTH = 2
-PALETTE = (0x000000, 0x400000)
 
 
 def make_display():
@@ -53,9 +54,20 @@ def copy_frame(bitmap, frame):
 def main():
     bitmap = make_display()
     controller = Controller()
-    frame, _action = controller.step(0)
+    frame, action = controller.step(0)
     copy_frame(bitmap, frame)
     print("BEACON_STATE STARTING")
+    if action == "fetch":
+        started = time.monotonic()
+        outcome = fetch()
+        frame, _action = controller.step(0, outcome)
+        copy_frame(bitmap, frame)
+        print("BEACON_FETCH", "ACCEPTED" if controller.accepted else "REJECTED",
+              "elapsed_ms", int((time.monotonic() - started) * 1000))
+        outcome = None
+        gc.collect()
+        print("BEACON_MEMORY free", gc.mem_free())
+    # This milestone fetches once; continuous clock/polling arrives separately.
     while True:
         time.sleep(1)
 

@@ -1,0 +1,158 @@
+"""Host tests of the production transport with no hardware or network access."""
+
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, mock_open, patch
+
+DEVICE_DIR = Path(__file__).resolve().parents[1]
+
+
+class NetworkTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = {
+            'CIRCUITPY_WIFI_SSID': 'test-network',
+            'CIRCUITPY_WIFI_PASSWORD': 'private-password',
+            'BEACON_PRODUCTION_DEVICE_KEY': 'ab' * 32,
+        }
+        self.modules = {name: Mock() for name in (
+            'adafruit_requests', 'adafruit_connection_manager',
+            'socketpool', 'ssl', 'wifi',
+        )}
+        with patch.dict(sys.modules, self.modules), patch.object(
+                sys, 'path', [str(DEVICE_DIR)] + sys.path):
+            spec = importlib.util.spec_from_file_location(
+                'network_under_test', DEVICE_DIR / 'beacon_network.py')
+            self.network = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.network)
+        self.radio = self.modules['wifi'].radio
+        self.radio.connected = False
+        self.pool = self.modules['socketpool'].SocketPool.return_value
+        self.context = self.modules['ssl'].create_default_context.return_value
+        self.session = self.modules['adafruit_requests'].Session.return_value
+        self.response = self.session.get.return_value
+        self.response.status_code = 200
+        self.response.headers = {'Content-Type': 'application/json', 'Content-Length': '2'}
+        self.response.iter_content.return_value = iter((b'{', b'}'))
+        self.close_pool = self.modules['adafruit_connection_manager'].connection_manager_close_all
+        self.root_file = mock_open(read_data='test trust anchor')
+        self.getenv = self.enterContext(patch.object(
+            self.network.os, 'getenv', side_effect=self.settings.get))
+        self.enterContext(patch('builtins.open', self.root_file))
+
+    def assert_cleaned_up(self):
+        self.response.close.assert_called_once_with()
+        self.close_pool.assert_called_once_with(self.pool, release_references=True)
+
+    def test_production_request_tls_and_success_cleanup(self):
+        self.settings['BEACON_URL'] = 'https://untrusted.invalid/'
+        self.assertEqual(self.network.fetch(), {
+            'status': 200, 'headers': self.response.headers, 'body': bytearray(b'{}'),
+        })
+        self.radio.connect.assert_called_once_with('test-network', 'private-password')
+        self.modules['ssl'].create_default_context.assert_called_once_with()
+        self.root_file.assert_called_once_with('/certs/gts-root-r1.pem', 'r')
+        self.context.load_verify_locations.assert_called_once_with(cadata='test trust anchor')
+        self.modules['socketpool'].SocketPool.assert_called_once_with(self.radio)
+        self.modules['adafruit_requests'].Session.assert_called_once_with(self.pool, self.context)
+        self.session.get.assert_called_once_with(
+            'https://beacon-api-psi.vercel.app/v1/snapshot', timeout=2,
+            allow_redirects=False, stream=True, headers={
+                'Authorization': 'Bearer ' + self.settings['BEACON_PRODUCTION_DEVICE_KEY'],
+                'Accept': 'application/json', 'Accept-Encoding': 'identity',
+                'Connection': 'close',
+            })
+        self.response.iter_content.assert_called_once_with(chunk_size=128)
+        self.assert_cleaned_up()
+
+    def test_connected_radio_does_not_reconnect(self):
+        self.radio.connected = True
+        self.assertIn('body', self.network.fetch())
+        self.radio.connect.assert_not_called()
+        self.assert_cleaned_up()
+
+    def test_invalid_settings_fail_closed(self):
+        invalid = {
+            'CIRCUITPY_WIFI_SSID': (None, '', 12, 'x' * 33, 'é' * 17),
+            'CIRCUITPY_WIFI_PASSWORD': (None, '', 12),
+            'BEACON_PRODUCTION_DEVICE_KEY': (None, '', 12, 'a' * 63, 'a' * 65, 'g' * 64),
+        }
+        for name, values in invalid.items():
+            for value in values:
+                with self.subTest(name=name, value=value), patch.dict(self.settings, {name: value}):
+                    self.assertEqual(self.network.fetch(), {'failure': 'configuration'})
+        self.radio.connect.assert_not_called()
+        self.modules['ssl'].create_default_context.assert_not_called()
+        self.modules['socketpool'].SocketPool.assert_not_called()
+        self.session.get.assert_not_called()
+        self.response.close.assert_not_called()
+        self.close_pool.assert_not_called()
+
+    def test_pre_response_error_redacts_secrets_and_releases_pool(self):
+        self.session.get.side_effect = RuntimeError(str(self.settings))
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.response.close.assert_not_called()
+        self.close_pool.assert_called_once_with(self.pool, release_references=True)
+
+    def test_wifi_error_redacts_secrets_without_pool(self):
+        self.radio.connect.side_effect = RuntimeError(str(self.settings))
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.session.get.assert_not_called()
+        self.response.close.assert_not_called()
+        self.close_pool.assert_not_called()
+
+    def test_missing_trust_anchor_fails_closed(self):
+        self.root_file.side_effect = OSError('missing anchor')
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.modules['socketpool'].SocketPool.assert_not_called()
+        self.session.get.assert_not_called()
+        self.close_pool.assert_not_called()
+
+    def test_body_read_error_redacts_and_cleans_up(self):
+        def chunks():
+            yield b'{'
+            raise OSError(str(self.settings))
+        self.response.iter_content.return_value = chunks()
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assert_cleaned_up()
+
+    def test_redirect_rejected_without_reading_body(self):
+        self.response.status_code = 302
+        self.response.headers['Location'] = 'https://untrusted.invalid/'
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.response.iter_content.assert_not_called()
+        self.assert_cleaned_up()
+
+    def test_oversized_declared_body_rejected_before_read(self):
+        self.response.headers['Content-Length'] = '4097'
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.response.iter_content.assert_not_called()
+        self.assert_cleaned_up()
+
+    def test_body_exceeding_declared_length_rejected(self):
+        self.response.iter_content.return_value = iter((b'{}', b'x'))
+        self.assertEqual(self.network.fetch(), {'failure': 'framing'})
+        self.assert_cleaned_up()
+
+    def test_truncated_body_rejected(self):
+        self.response.iter_content.return_value = iter((b'{',))
+        self.assertEqual(self.network.fetch(), {'failure': 'framing'})
+        self.assert_cleaned_up()
+
+    def test_cleanup_errors_do_not_replace_success_or_skip_pool_cleanup(self):
+        self.response.close.side_effect = OSError('close failed')
+        self.close_pool.side_effect = OSError('pool close failed')
+        self.assertIn('body', self.network.fetch())
+        self.assert_cleaned_up()
+
+    def test_cleanup_errors_do_not_replace_failure(self):
+        self.response.iter_content.side_effect = OSError(str(self.settings))
+        self.response.close.side_effect = OSError('close failed')
+        self.close_pool.side_effect = OSError('pool close failed')
+        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assert_cleaned_up()
+
+
+if __name__ == '__main__':
+    unittest.main()

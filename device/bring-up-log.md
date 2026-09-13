@@ -1,5 +1,17 @@
 # MatrixPortal S3 bring-up log
 
+## Issue #39 — first production Green-B screen
+
+Status: owner-authorized board fetch, visual check, and cold boot passed. Serial heap/timing capture was not obtained for this run.
+
+- USB deployment completed and preserved existing device settings.
+- Owner observed Green-B Departures: one blue source bar with `0 MIN`, then two yellow/amber Scheduled fallback bars with `10` and `21` minutes.
+- Owner reported the panel looks good with no flicker or other observed problems.
+- Owner performed a cold boot and confirmed the display returned successfully.
+- Static countdowns are intentional for this one-shot milestone; continuous clock/polling behavior is not yet implemented.
+- Initial serial capture missed boot output, so no current-run heap or latency measurement is claimed.
+- Host verification: 23 device tests plus standalone syntax/import/secret checks passed; root formatting, lint, typecheck, and tests passed before deployment.
+
 Tracking: GitHub #36; staging and safety decisions: #33; architecture gates: #35.
 
 ## S1 — board-only bring-up
