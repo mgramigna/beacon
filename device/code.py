@@ -65,7 +65,9 @@ def main():
             outcome = fetch()
             frame, action = controller.step(ticks_ms(), outcome)
             print("BEACON_FETCH", "ACCEPTED" if controller.accepted else "REJECTED",
-                  "elapsed_ms", int((time.monotonic() - started) * 1000))
+                  "state", controller.status,
+                  "elapsed_ms", int((time.monotonic() - started) * 1000),
+                  "next_ms", controller.next_fetch_in_ms)
             outcome = None
             gc.collect()
             print("BEACON_MEMORY free", gc.mem_free())

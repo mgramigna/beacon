@@ -78,14 +78,66 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(action, 'fetch')
         self.assertNotEqual(cycled, frame)
 
-    def test_failed_complete_outcome_does_not_retry(self):
+    def test_transient_backoff_steps_exact_deadlines_and_resets(self):
         controller = Controller()
         starting, _ = controller.step(0)
-        self.assertEqual(controller.step(60000, {'failure': 'timeout'}),
-                         (starting, None))
-        self.assertFalse(controller.accepted)
-        self.assertEqual(controller.step(120000), (starting, None))
-        self.assertFalse(controller.accepted)
+        receipt = 1000
+        expected_delays = (30000, 61103, 122206, 240308, 300000, 300000)
+        for expected in expected_delays:
+            frame, action = controller.step(receipt, {'failure': 'timeout'})
+            self.assertEqual((frame, action), (starting, None))
+            self.assertFalse(controller.accepted)
+            self.assertEqual(controller.next_fetch_in_ms, expected)
+            self.assertIsNone(controller.step(receipt + expected - 1)[1])
+            self.assertEqual(controller.next_fetch_in_ms, 1)
+            receipt += expected
+            self.assertEqual(controller.step(receipt)[1], 'fetch')
+            self.assertIsNone(controller.next_fetch_in_ms)
+            receipt += 1000
+
+        controller.step(receipt, response(snapshot()))
+        self.assertTrue(controller.accepted)
+        self.assertEqual(controller.next_fetch_in_ms, 30000)
+        controller.step(receipt + 30000)
+        controller.step(receipt + 31000, {'failure': 'transport'})
+        self.assertEqual(controller.next_fetch_in_ms, 30000)
+
+    def test_rate_limit_deadlines_and_never_shortens_backoff(self):
+        controller = Controller()
+        controller.step(0)
+        controller.step(1000, {'status': 429, 'headers': {'Retry-After': '900'}})
+        self.assertEqual(controller.next_fetch_in_ms, 900000)
+        controller.step(901000)
+        controller.step(902000, {'status': 429, 'headers': {'Retry-After': '1'}})
+        self.assertEqual(controller.next_fetch_in_ms, 900000)
+
+        for value in (None, '', '-1', '1.5', 'Wed, 21 Oct 2015 07:28:00 GMT'):
+            fresh = Controller()
+            fresh.step(0)
+            headers = {} if value is None else {'Retry-After': value}
+            fresh.step(1000, {'status': 429, 'headers': headers})
+            self.assertEqual(fresh.next_fetch_in_ms, 60000)
+
+    def test_configuration_frame_slow_retry_and_recovery(self):
+        for outcome in ({'failure': 'configuration'}, {'status': 401, 'headers': {}},
+                        {'status': 403, 'headers': {}}):
+            controller = Controller()
+            starting, _ = controller.step(0)
+            configuration, action = controller.step(1000, outcome)
+            self.assertIsNone(action)
+            self.assertNotEqual(configuration, starting)
+            self.assertEqual(hashlib.sha256(configuration).hexdigest(),
+                             CONFIGURATION_GOLDEN)
+            self.assertEqual(controller.next_fetch_in_ms, 600000)
+            same_configuration, action = controller.step(2000)
+            self.assertIs(same_configuration, configuration)
+            self.assertIsNone(action)
+            self.assertIsNone(controller.step(600999)[1])
+            self.assertEqual(controller.step(601000)[1], 'fetch')
+            restored, _ = controller.step(602000, response(snapshot()))
+            self.assertTrue(controller.accepted)
+            self.assertEqual(hashlib.sha256(restored).hexdigest(), GOLDENS[2])
+            self.assertEqual(controller.next_fetch_in_ms, 30000)
 
     def test_two_service_cycle_and_tick_wrap(self):
         controller = Controller()
@@ -114,6 +166,49 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(action, 'fetch')
         self.assertNotEqual(empty_rows, final_minute)
         self.assertEqual(empty_rows[:8 * WIDTH], final_minute[:8 * WIDTH])
+
+    def test_failures_age_retained_content_to_old_data_and_offline_then_recover(self):
+        value = snapshot(count=1)
+        reference = value['clock']['referenceAt']
+        value['services']['green_b_inbound']['departures'][0].update(
+            validUntil=reference + 10, departureAt=reference + 300)
+        controller = Controller()
+        fresh, _ = controller.step(0, response(value))
+        controller.step(32000)  # regular poll, Green-B cycle
+        old, action = controller.step(33000, {'status': 500, 'headers': {}})
+        self.assertIsNone(action)
+        self.assertNotEqual(old, fresh)
+        self.assertEqual(hashlib.sha256(old).hexdigest(), RETAINED_OLD_DATA_GOLDEN)
+        self.assertEqual(controller.next_fetch_in_ms, 30000)
+        self.assertEqual(controller.step(63000)[1], 'fetch')
+        offline, _ = controller.step(128000, {'failure': 'timeout'})
+        self.assertEqual(hashlib.sha256(offline).hexdigest(), OFFLINE_GOLDEN)
+        self.assertEqual(controller.next_fetch_in_ms, 61103)
+        recovered_value = snapshot(reference=reference + 129)
+        restored, _ = controller.step(129000, response(recovered_value))
+        self.assertTrue(controller.accepted)
+        expected, _ = Controller().step(0, response(recovered_value))
+        self.assertEqual(restored, expected)
+
+    def test_failure_classes_preserve_complete_frame_and_schedule_retry(self):
+        malformed = response(snapshot())
+        malformed['body'] = b'{'
+        malformed['headers']['Content-Length'] = '1'
+        encoded = response(snapshot())
+        encoded['headers']['Content-Encoding'] = 'gzip'
+        rejected_clock = response(snapshot(reference=1736956799))
+        outcomes = ({'failure': 'transport'}, {'failure': 'timeout'},
+                    {'failure': 'framing'}, {'status': 503, 'headers': {}},
+                    malformed, encoded, rejected_clock)
+        for outcome in outcomes:
+            controller = Controller()
+            accepted, _ = controller.step(0, response(snapshot()))
+            controller.step(30000)
+            retained, action = controller.step(31000, outcome)
+            self.assertIsNone(action)
+            self.assertEqual(len(retained), WIDTH * HEIGHT)
+            self.assertNotEqual(retained, accepted)  # countdown aged during request
+            self.assertEqual(controller.next_fetch_in_ms, 30000)
 
     def test_regular_poll_and_blocking_return_recheck(self):
         controller = Controller()
@@ -331,7 +426,7 @@ class ProductionTest(unittest.TestCase):
 
     def test_http_failures(self):
         self.assert_rejected({'failure': 'timeout'})
-        for status in (True, 201, 301, 401, 403, 429, 500):
+        for status in (True, 201, 301, 429, 500):
             value = response(snapshot())
             value['status'] = status
             self.assert_rejected(value)
@@ -425,7 +520,9 @@ class ProductionTest(unittest.TestCase):
 
 
 OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
+RETAINED_OLD_DATA_GOLDEN = '50e9f370d90fc0acde3f10820577e8f51ae59ab2139098faf0f56bc44b3b6e4f'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
+CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 
 BUS_GOLDENS = [
     'df97e00d494eb21f2d52d4dfbf29de7c2993da328a2b96842106c6b0841be5f4',

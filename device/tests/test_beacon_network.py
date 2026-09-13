@@ -117,12 +117,34 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(self.network.fetch(), {'failure': 'transport'})
         self.assert_cleaned_up()
 
-    def test_redirect_rejected_without_reading_body(self):
-        self.response.status_code = 302
-        self.response.headers['Location'] = 'https://untrusted.invalid/'
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
-        self.response.iter_content.assert_not_called()
-        self.assert_cleaned_up()
+    def test_redirect_reported_without_following_or_reading_body(self):
+        for location in ('https://untrusted.invalid/', 'http://beacon-api-psi.vercel.app/'):
+            with self.subTest(location=location):
+                self.response.reset_mock()
+                self.session.get.reset_mock()
+                self.close_pool.reset_mock()
+                self.response.status_code = 302
+                self.response.headers['Location'] = location
+                self.assertEqual(self.network.fetch(), {
+                    'status': 302, 'headers': dict(self.response.headers),
+                })
+                self.session.get.assert_called_once()
+                self.response.iter_content.assert_not_called()
+                self.assert_cleaned_up()
+
+    def test_error_status_headers_returned_without_body_and_cleaned_up(self):
+        for status in (401, 403, 429, 500, 503):
+            with self.subTest(status=status):
+                self.response.reset_mock()
+                self.session.get.reset_mock()
+                self.close_pool.reset_mock()
+                self.response.status_code = status
+                self.response.headers = {'Retry-After': '90'}
+                self.assertEqual(self.network.fetch(), {
+                    'status': status, 'headers': {'Retry-After': '90'},
+                })
+                self.response.iter_content.assert_not_called()
+                self.assert_cleaned_up()
 
     def test_oversized_declared_body_rejected_before_read(self):
         self.response.headers['Content-Length'] = '4097'

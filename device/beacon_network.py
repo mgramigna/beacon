@@ -46,7 +46,15 @@ def fetch():
                 "Connection": "close",
             },
         )
-        length = validate_headers(response.status_code, response.headers)
+        status = response.status_code
+        headers = dict(response.headers)
+        if type(status) is not int:
+            return {"failure": "transport"}
+        if status != 200:
+            # Status and headers are sufficient for retry policy. Never consume an
+            # untrusted error body, which may contain sensitive diagnostics.
+            return {"status": status, "headers": headers}
+        length = validate_headers(status, headers)
         body = bytearray()
         for chunk in response.iter_content(chunk_size=128):
             if len(body) + len(chunk) > length:
@@ -54,7 +62,7 @@ def fetch():
             body.extend(chunk)
         if len(body) != length:
             return {"failure": "framing"}
-        return {"status": response.status_code, "headers": response.headers, "body": body}
+        return {"status": status, "headers": headers, "body": body}
     except Exception:
         # Do not stringify exceptions: library messages can include request data.
         return {"failure": "transport"}

@@ -195,6 +195,9 @@ DISPLAY_SERVICES = (
 )
 CYCLE_MS = 8000
 POLL_MS = 30000
+TRANSIENT_BACKOFF_MS = (30000, 60000, 120000, 240000, 300000)
+MAX_JITTER_MS = 3000
+CONFIG_RETRY_MS = 600000
 CLOCK_MARGIN_SECONDS = 3
 MAX_CLOCK_JUMP_SECONDS = 60
 OLD_DATA_GRACE_SECONDS = 120
@@ -214,11 +217,21 @@ def _validity_expiry(snapshot, service):
     return min(expiries) if expiries else None
 
 
-def _offline_frame():
+def _message_frame(lines, color):
     pixels = bytearray(WIDTH * HEIGHT)
-    text = 'OFFLINE'
-    _small(pixels, text, (WIDTH - (len(text) * 4 - 1)) // 2, 13, RED)
+    start_y = 13 if len(lines) == 1 else 9
+    for index, text in enumerate(lines):
+        _small(pixels, text, (WIDTH - (len(text) * 4 - 1)) // 2,
+               start_y + index * 8, color)
     return pixels
+
+
+def _offline_frame():
+    return _message_frame(('OFFLINE',), RED)
+
+
+def _configuration_frame():
+    return _message_frame(('CHECK', 'SETTINGS'), AMBER)
 
 
 def _service_frame(snapshot, service_index, now):
@@ -256,10 +269,11 @@ def _service_frame(snapshot, service_index, now):
 
 
 class Controller:
-    """Render two cycling Services from one accepted production snapshot.
+    """Render Services and schedule self-healing production requests.
 
-    Outcomes contain status, headers, and raw body bytes, or a failure marker.
-    accepted is None before an outcome and a bool for the last supplied outcome.
+    Outcomes contain status, headers, and raw body bytes, or a redacted failure
+    marker. ``next_fetch_in_ms`` is the remaining wait as of the last step and
+    is None while a synchronous request is pending.
     """
 
     def __init__(self):
@@ -274,7 +288,14 @@ class Controller:
         self._fetch_pending = False
         self._initial_attempted = False
         self._exhausted = set()
+        self._wait_remaining_ms = None
+        self._failure_count = 0
+        self._last_failure_delay_ms = 0
+        self._jitter_seed = None
+        self._configuration = False
+        self.next_fetch_in_ms = 0
         self.accepted = None
+        self.status = 'starting'
 
     def _current_seconds(self):
         return (self._snapshot['clock']['referenceAt'] + CLOCK_MARGIN_SECONDS
@@ -301,7 +322,50 @@ class Controller:
             and not any(item['departureAt'] > now
                         for item in snapshot['services'][key]['departures'])
         }
+        self._failure_count = 0
+        self._last_failure_delay_ms = 0
+        self._wait_remaining_ms = None
+        self._configuration = False
+        self.status = 'accepted'
         return True
+
+    def _retry_after_ms(self, headers):
+        if not isinstance(headers, dict):
+            return None
+        values = [value.strip() for name, value in headers.items()
+                  if isinstance(name, str) and name.lower() == 'retry-after'
+                  and isinstance(value, str)]
+        if len(values) != 1:
+            return None
+        value = values[0]
+        if not value or any(character not in '0123456789' for character in value):
+            return None
+        seconds = int(value)
+        return seconds * 1000
+
+    def _fail(self, outcome, now_ms):
+        status = outcome.get('status') if isinstance(outcome, dict) else None
+        failure = outcome.get('failure') if isinstance(outcome, dict) else None
+        if status in (401, 403) or failure == 'configuration':
+            self._configuration = True
+            delay = CONFIG_RETRY_MS
+            self.status = 'configuration'
+        else:
+            index = min(self._failure_count, len(TRANSIENT_BACKOFF_MS) - 1)
+            base = TRANSIENT_BACKOFF_MS[index]
+            jitter = (self._jitter_seed + self._failure_count * 1103) % (MAX_JITTER_MS + 1)
+            delay = min(TRANSIENT_BACKOFF_MS[-1], base + jitter)
+            if status == 429:
+                retry_after = self._retry_after_ms(outcome.get('headers'))
+                delay = max(delay, self._last_failure_delay_ms,
+                            60000 if retry_after is None else retry_after)
+            if self._configuration:
+                delay = max(delay, CONFIG_RETRY_MS)
+            self.status = 'rate_limited' if status == 429 else 'transient_failure'
+        self._failure_count += 1
+        self._last_failure_delay_ms = delay
+        self._wait_remaining_ms = delay
+        self._poll_elapsed_ms = 0
 
     def _render(self):
         now = self._current_seconds()
@@ -325,6 +389,8 @@ class Controller:
         elapsed = 0
         if self._last_step_ms is not None:
             elapsed = _ticks_since(now_ms, self._last_step_ms)
+        else:
+            self._jitter_seed = now_ms % (MAX_JITTER_MS + 1)
         self._last_step_ms = now_ms
 
         if self._snapshot is not None:
@@ -333,6 +399,8 @@ class Controller:
             cycle_length = CYCLE_MS * len(DISPLAY_SERVICES)
             self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
             self._service_index = self._cycle_elapsed_ms // CYCLE_MS
+        if self._wait_remaining_ms is not None:
+            self._wait_remaining_ms = max(0, self._wait_remaining_ms - elapsed)
 
         if outcome is not None:
             self._fetch_pending = False
@@ -340,21 +408,41 @@ class Controller:
             self.accepted = False
             try:
                 snapshot = _snapshot(outcome)
-            except (ValueError, TypeError, KeyError, OverflowError):
-                pass
+            except (ValueError, TypeError, KeyError, OverflowError, UnicodeError):
+                self._fail(outcome, now_ms)
             else:
                 self.accepted = self._accept(snapshot)
+                if not self.accepted:
+                    self._fail({'failure': 'clock'}, now_ms)
 
         immediate = False
-        if self._snapshot is not None:
+        if self._configuration:
+            if self._render_key != 'configuration':
+                self._frame = _configuration_frame()
+                self._render_key = 'configuration'
+        elif self._snapshot is not None:
             immediate = self._render()
 
         action = None
-        poll_due = self._snapshot is not None and self._poll_elapsed_ms >= POLL_MS
+        wait_due = self._wait_remaining_ms == 0
+        poll_due = (self._wait_remaining_ms is None and self._snapshot is not None
+                    and self._poll_elapsed_ms >= POLL_MS)
         initial_due = (self._snapshot is None and outcome is None
                        and not self._initial_attempted)
-        if not self._fetch_pending and (initial_due or poll_due or immediate):
+        if (not self._fetch_pending
+                and (initial_due or wait_due
+                     or (self._wait_remaining_ms is None and (poll_due or immediate)))):
             self._fetch_pending = True
             self._initial_attempted = True
+            self._wait_remaining_ms = None
             action = 'fetch'
+
+        if self._fetch_pending:
+            self.next_fetch_in_ms = None
+        elif self._wait_remaining_ms is not None:
+            self.next_fetch_in_ms = self._wait_remaining_ms
+        elif self._snapshot is not None:
+            self.next_fetch_in_ms = max(0, POLL_MS - self._poll_elapsed_ms)
+        else:
+            self.next_fetch_in_ms = 0
         return self._frame, action
