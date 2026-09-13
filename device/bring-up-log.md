@@ -1,5 +1,15 @@
 # MatrixPortal S3 bring-up log
 
+## Issue #41 — advancing countdowns and polling
+
+Status: owner-authorized deployment and physical acceptance passed on 2026-09-13.
+
+- USB deployment completed and preserved existing device settings.
+- The production controller continuously advanced countdowns from the accepted snapshot anchor, removed passed rows, and continued the eight-second Green-B/route 65 cycle around network polls.
+- Accepted state polled at the configured 30-second cadence; the owner reported that the complete display behavior looked great and worked as expected.
+- The owner reported no stale row, visible disruption, flicker, reset, random pixel, unusual noise, or heating during verification.
+- Host verification: 31 device tests plus standalone syntax/import/secret checks passed; root formatting, lint, typecheck, and 301 tests passed before deployment.
+
 ## Issue #40 — two-Service cycling display
 
 Status: owner-authorized deployment and physical acceptance passed on 2026-09-13.

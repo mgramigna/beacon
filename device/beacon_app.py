@@ -194,27 +194,53 @@ DISPLAY_SERVICES = (
     ('65_inbound', 'BUS 65', BUS_YELLOW),
 )
 CYCLE_MS = 8000
+POLL_MS = 30000
+CLOCK_MARGIN_SECONDS = 3
+MAX_CLOCK_JUMP_SECONDS = 60
+OLD_DATA_GRACE_SECONDS = 120
 TICKS_PERIOD = 1 << 29
 
 
 def _ticks_since(now, then):
+    """Return forward elapsed ticks across the CircuitPython tick wrap."""
     return (now - then) % TICKS_PERIOD
 
 
-def _service_frame(snapshot, service_index):
+def _validity_expiry(snapshot, service):
+    accepted_at = snapshot['clock']['referenceAt'] + CLOCK_MARGIN_SECONDS
+    expiries = [departure['validUntil'] for departure in service['departures']
+                if (departure['departureAt'] > accepted_at
+                    and departure['validUntil'] < departure['departureAt'])]
+    return min(expiries) if expiries else None
+
+
+def _offline_frame():
+    pixels = bytearray(WIDTH * HEIGHT)
+    text = 'OFFLINE'
+    _small(pixels, text, (WIDTH - (len(text) * 4 - 1)) // 2, 13, RED)
+    return pixels
+
+
+def _service_frame(snapshot, service_index, now):
     pixels = bytearray(WIDTH * HEIGHT)
     key, label, header_color = DISPLAY_SERVICES[service_index]
+    service = snapshot['services'][key]
+    expiry = (_validity_expiry(snapshot, service)
+              if service['state'] == 'available' else None)
+    if expiry is not None and now >= expiry + OLD_DATA_GRACE_SECONDS:
+        return _offline_frame()
+
     _small(pixels, label, 1, 1, header_color)
     _small(pixels, 'IN', 56, 1, header_color)
-    service = snapshot['services'][key]
     if service['state'] != 'available':
         lines = ('NO DEPARTURES', 'NEXT 90 MIN') if service['state'] == 'empty' else ('NO DATA FOR', 'THIS LINE')
         for y, text in zip((13, 21), lines):
             _small(pixels, text, (WIDTH - (len(text)*4-1))//2, y, WHITE)
         return pixels
-    now = snapshot['clock']['referenceAt'] + 3
+
+    old = expiry is not None and now >= expiry
     departures = [d for d in service['departures'] if d['departureAt'] > now]
-    for row, departure in enumerate(departures):
+    for row, departure in enumerate(departures[:2] if old else departures):
         y = 8 + row * 8
         minutes = (departure['departureAt'] - now) // 60
         _small(pixels, '%d MIN' % minutes, 3, y, WHITE)
@@ -223,6 +249,9 @@ def _service_frame(snapshot, service_index):
         color = AMBER if departure['source'] == 'scheduled' else BLUE
         for bar_y in range(y, y + 5):
             pixels[bar_y * WIDTH:bar_y * WIDTH + 2] = bytes([color]) * 2
+    if old:
+        text = 'OLD DATA'
+        _small(pixels, text, (WIDTH - (len(text) * 4 - 1)) // 2, 25, AMBER)
     return pixels
 
 
@@ -236,39 +265,96 @@ class Controller:
     def __init__(self):
         self._frame = starting_frame()
         self._snapshot = None
-        self._last_step_ms = 0
+        self._last_step_ms = None
+        self._anchor_elapsed_ms = 0
+        self._poll_elapsed_ms = 0
         self._cycle_elapsed_ms = 0
         self._service_index = 0
-        self._requested = False
+        self._render_key = None
+        self._fetch_pending = False
+        self._initial_attempted = False
+        self._exhausted = set()
         self.accepted = None
+
+    def _current_seconds(self):
+        return (self._snapshot['clock']['referenceAt'] + CLOCK_MARGIN_SECONDS
+                + self._anchor_elapsed_ms // 1000)
+
+    def _accept(self, snapshot):
+        first = self._snapshot is None
+        if not first:
+            reference = snapshot['clock']['referenceAt']
+            if (reference < self._snapshot['clock']['referenceAt']
+                    or reference > self._current_seconds() + MAX_CLOCK_JUMP_SECONDS):
+                return False
+        self._snapshot = snapshot
+        self._anchor_elapsed_ms = 0
+        self._poll_elapsed_ms = 0
+        if first:
+            self._cycle_elapsed_ms = 0
+            self._service_index = 0
+        self._render_key = None
+        now = self._current_seconds()
+        self._exhausted = {
+            key for key, _label, _color in DISPLAY_SERVICES
+            if snapshot['services'][key]['state'] == 'available'
+            and not any(item['departureAt'] > now
+                        for item in snapshot['services'][key]['departures'])
+        }
+        return True
+
+    def _render(self):
+        now = self._current_seconds()
+        render_key = (self._service_index, now)
+        if render_key != self._render_key:
+            self._frame = _service_frame(self._snapshot, self._service_index, now)
+            self._render_key = render_key
+        newly_exhausted = False
+        for key, _label, _color in DISPLAY_SERVICES:
+            service = self._snapshot['services'][key]
+            exhausted = (service['state'] == 'available'
+                         and not any(item['departureAt'] > now
+                                     for item in service['departures']))
+            if exhausted and key not in self._exhausted:
+                self._exhausted.add(key)
+                newly_exhausted = True
+        return newly_exhausted
 
     def step(self, now_ms, outcome=None):
         """Return (complete indexed frame, 'fetch' or None)."""
-        action = None
-        if not self._requested:
-            self._requested = True
-            if outcome is None:
-                action = 'fetch'
+        elapsed = 0
+        if self._last_step_ms is not None:
+            elapsed = _ticks_since(now_ms, self._last_step_ms)
+        self._last_step_ms = now_ms
+
+        if self._snapshot is not None:
+            self._anchor_elapsed_ms += elapsed
+            self._poll_elapsed_ms += elapsed
+            cycle_length = CYCLE_MS * len(DISPLAY_SERVICES)
+            self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
+            self._service_index = self._cycle_elapsed_ms // CYCLE_MS
+
         if outcome is not None:
+            self._fetch_pending = False
+            self._poll_elapsed_ms = 0
             self.accepted = False
             try:
                 snapshot = _snapshot(outcome)
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
             else:
-                self._snapshot = snapshot
-                self._last_step_ms = now_ms
-                self._cycle_elapsed_ms = 0
-                self._service_index = 0
-                self._frame = _service_frame(snapshot, 0)
-                self.accepted = True
+                self.accepted = self._accept(snapshot)
+
+        immediate = False
         if self._snapshot is not None:
-            elapsed = _ticks_since(now_ms, self._last_step_ms)
-            self._last_step_ms = now_ms
-            cycle_length = CYCLE_MS * len(DISPLAY_SERVICES)
-            self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
-            service_index = self._cycle_elapsed_ms // CYCLE_MS
-            if service_index != self._service_index:
-                self._service_index = service_index
-                self._frame = _service_frame(self._snapshot, service_index)
+            immediate = self._render()
+
+        action = None
+        poll_due = self._snapshot is not None and self._poll_elapsed_ms >= POLL_MS
+        initial_due = (self._snapshot is None and outcome is None
+                       and not self._initial_attempted)
+        if not self._fetch_pending and (initial_due or poll_due or immediate):
+            self._fetch_pending = True
+            self._initial_attempted = True
+            action = 'fetch'
         return self._frame, action

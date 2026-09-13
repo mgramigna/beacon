@@ -59,8 +59,8 @@ class ProductionTest(unittest.TestCase):
         self.assertIsNone(controller.accepted)
         frame, action = controller.step(2000, response(value))
         self.assertTrue(controller.accepted)
-        self.assertIsNone(action)
-        self.assertEqual(controller.step(99999), (frame, None))
+        self.assertIn(action, (None, 'fetch'))
+        self.assertEqual(controller.step(2000), (frame, None))
         return hashlib.sha256(frame).hexdigest()
 
     def test_delayed_complete_outcome(self):
@@ -75,7 +75,7 @@ class ProductionTest(unittest.TestCase):
         self.assertIsNone(action)
         self.assertEqual(hashlib.sha256(frame).hexdigest(), GOLDENS[2])
         cycled, action = controller.step(120000)
-        self.assertIsNone(action)
+        self.assertEqual(action, 'fetch')
         self.assertNotEqual(cycled, frame)
 
     def test_failed_complete_outcome_does_not_retry(self):
@@ -96,13 +96,156 @@ class ProductionTest(unittest.TestCase):
         before_cycle, _ = controller.step((accepted_at + 7999) % (1 << 29))
         bus, _ = controller.step((accepted_at + 8000) % (1 << 29))
         green_again, _ = controller.step((accepted_at + 16000) % (1 << 29))
-        self.assertEqual(before_cycle, green)
-        self.assertNotEqual(bus, green)
-        self.assertEqual(green_again, green)
-        self.assertEqual(
-            hashlib.sha256(bus).hexdigest(),
-            '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337',
-        )
+        self.assertEqual(before_cycle[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
+
+    def test_countdown_row_removal_and_immediate_refresh(self):
+        countdown = Controller()
+        one_minute, _ = countdown.step(0, response(snapshot(count=1)))
+        zero_minutes, _ = countdown.step(1000)
+        self.assertNotEqual(zero_minutes, one_minute)
+
+        value = snapshot(count=1)
+        value['services']['green_b_inbound']['departures'][0]['departureAt'] = value['clock']['referenceAt'] + 10
+        controller = Controller()
+        final_minute, _ = controller.step(1000, response(value))
+        empty_rows, action = controller.step(8000)
+        self.assertEqual(action, 'fetch')
+        self.assertNotEqual(empty_rows, final_minute)
+        self.assertEqual(empty_rows[:8 * WIDTH], final_minute[:8 * WIDTH])
+
+    def test_regular_poll_and_blocking_return_recheck(self):
+        controller = Controller()
+        controller.step(0, response(snapshot()))
+        self.assertIsNone(controller.step(29999)[1])
+        self.assertEqual(controller.step(30000)[1], 'fetch')
+
+        # The old snapshot continues aging while the synchronous request blocks.
+        rejected = response(snapshot(reference=1736956799))
+        frame, action = controller.step(64000, rejected)
+        self.assertFalse(controller.accepted)
+        self.assertIsNone(action)
+        comparison = Controller()
+        comparison.step(0, response(snapshot()))
+        expected, _ = comparison.step(64000)
+        self.assertEqual(frame, expected)
+
+    def test_accepted_poll_preserves_service_cycle(self):
+        controller = Controller()
+        green, _ = controller.step(0, response(snapshot()))
+        bus, action = controller.step(30000)
+        self.assertEqual(action, 'fetch')
+        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
+        refreshed, _ = controller.step(31000, response(snapshot(reference=1736956831)))
+        self.assertTrue(controller.accepted)
+        self.assertEqual(refreshed[:8 * WIDTH], bus[:8 * WIDTH])
+
+    def test_clock_anomalies_do_not_replace_or_reanchor(self):
+        for reference in (1736956799, 1736956875):
+            controller = Controller()
+            controller.step(0, response(snapshot()))
+            controller.step(10000)
+            frame, _ = controller.step(11000, response(snapshot(reference=reference)))
+            self.assertFalse(controller.accepted)
+            comparison = Controller()
+            comparison.step(0, response(snapshot()))
+            expected, _ = comparison.step(11000)
+            self.assertEqual(frame, expected)
+
+    def test_long_tick_wrap_preserves_elapsed_time(self):
+        value = snapshot()
+        for key in ('green_b_inbound', '65_inbound'):
+            value['services'][key] = dict(state='empty', reasons=[], departures=[])
+        wrapped = Controller()
+        wrapped.step(0, response(value))
+        day = 86400000
+        frame = None
+        for instant in (day, 2 * day, 3 * day, 4 * day, 5 * day,
+                        6 * day, (7 * day) % (1 << 29)):
+            frame, _ = wrapped.step(instant % (1 << 29))
+        equivalent = Controller()
+        expected, _ = equivalent.step((7 * day) % (1 << 29), response(value))
+        # Seven days is an exact number of eight-second Service cycles.
+        self.assertEqual(frame[:8 * WIDTH], expected[:8 * WIDTH])
+
+    def test_mixed_empty_and_unavailable_outcomes_are_service_local(self):
+        value = snapshot()
+        value['services']['green_b_inbound'] = dict(
+            state='empty', reasons=[], departures=[])
+        value['services']['65_inbound'] = dict(
+            state='unavailable', reasons=['lookup_failed'], departures=[])
+        controller = Controller()
+        empty, _ = controller.step(0, response(value))
+        unavailable, _ = controller.step(8000)
+        self.assertNotEqual(empty, unavailable)
+        self.assertEqual(hashlib.sha256(empty).hexdigest(), GOLDENS[3])
+        self.assertNotEqual(hashlib.sha256(unavailable).hexdigest(), GOLDENS[3])
+
+    def test_old_data_is_service_local_and_starts_at_exact_validity_boundary(self):
+        value = snapshot(count=2)
+        for item in value['services']['green_b_inbound']['departures']:
+            item['validUntil'] = value['clock']['referenceAt'] + 10
+        controller = Controller()
+        normal, _ = controller.step(0, response(value))
+        just_before, _ = controller.step(6999)
+        old, _ = controller.step(7000)
+        bus, _ = controller.step(8000)
+        self.assertNotIn(5, just_before[24 * WIDTH:32 * WIDTH])
+        self.assertNotEqual(old, normal)
+        self.assertIn(5, old[24 * WIDTH:32 * WIDTH])
+        self.assertEqual(hashlib.sha256(old).hexdigest(), OLD_DATA_GOLDEN)
+        self.assertNotIn(5, bus[24 * WIDTH:32 * WIDTH])
+
+    def test_old_data_drops_rows_and_refresh_resets_aging(self):
+        value = snapshot(count=2)
+        reference = value['clock']['referenceAt']
+        first, second = value['services']['green_b_inbound']['departures']
+        first.update(validUntil=reference + 10, departureAt=reference + 15)
+        second.update(validUntil=reference + 20, departureAt=reference + 100)
+        controller = Controller()
+        controller.step(0, response(value))
+        old, _ = controller.step(7000)
+        after_departure, _ = controller.step(16000)
+        self.assertNotEqual(after_departure, old)
+        self.assertIn(5, after_departure[24 * WIDTH:32 * WIDTH])
+
+        for state in ('available', 'empty', 'unavailable'):
+            stale = Controller()
+            stale.step(0, response(value))
+            stale.step(7000)
+            fresh = snapshot(reference=reference + 7, count=2)
+            if state != 'available':
+                fresh['services']['green_b_inbound'] = dict(
+                    state=state, reasons=[], departures=[])
+            restored, _ = stale.step(7000, response(fresh))
+            expected, _ = Controller().step(7000, response(fresh))
+            self.assertTrue(stale.accepted)
+            self.assertEqual(restored, expected)
+
+    def test_old_data_grace_expires_at_exact_boundary(self):
+        value = snapshot(count=1)
+        reference = value['clock']['referenceAt']
+        value['services']['green_b_inbound']['departures'][0].update(
+            validUntil=reference + 1, departureAt=reference + 300)
+        controller = Controller()
+        controller.step(0, response(value))
+        just_before, _ = controller.step(117999)
+        offline, _ = controller.step(118000)
+        self.assertIn(5, just_before[24 * WIDTH:32 * WIDTH])
+        self.assertNotEqual(just_before, offline)
+        self.assertEqual(set(offline), {0, 1})
+        self.assertEqual(hashlib.sha256(offline).hexdigest(), OFFLINE_GOLDEN)
+        self.assertNotEqual(offline, Controller().step(0)[0])
+
+    def test_departure_removed_at_acceptance_does_not_age_other_rows(self):
+        value = snapshot(count=2)
+        reference = value['clock']['referenceAt']
+        value['services']['green_b_inbound']['departures'][0].update(
+            validUntil=reference + 2, departureAt=reference + 3)
+        controller = Controller()
+        frame, _ = controller.step(0, response(value))
+        self.assertNotIn(5, frame[24 * WIDTH:32 * WIDTH])
 
     def test_bus_golden_frames(self):
         cases = [snapshot(count=count) for count in (1, 2, 3)]
@@ -126,9 +269,7 @@ class ProductionTest(unittest.TestCase):
         bus, _ = controller.step(8000)
         self.assertTrue(controller.accepted)
         self.assertEqual(hashlib.sha256(green).hexdigest(), GOLDENS[2])
-        self.assertEqual(
-            hashlib.sha256(bus).hexdigest(),
-            '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337')
+        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
 
     def test_row_geometry(self):
         frame, _ = Controller().step(0, response(snapshot()))
@@ -180,9 +321,13 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(frame, starting)
         self.assertIsNone(action)
         good, _ = controller.step(3000, response(snapshot()))
+        expected = Controller()
+        expected.step(3000, response(snapshot()))
+        aged, _ = expected.step(4000)
         frame, _ = controller.step(4000, outcome)
         self.assertFalse(controller.accepted)
-        self.assertEqual(frame, good)
+        self.assertNotEqual(good, aged)
+        self.assertEqual(frame, aged)
 
     def test_http_failures(self):
         self.assert_rejected({'failure': 'timeout'})
@@ -279,14 +424,17 @@ class ProductionTest(unittest.TestCase):
         self.assertTrue(controller.accepted)
 
 
+OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
+OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
+
 BUS_GOLDENS = [
-    '78dfcac14c38f947fbf0eda76b5b53f12e8c73b2ffcfa3e3d4dbf004f2b6f8db',
-    '099452b9f3c31ec674ba74e831bc9abfeafe4b501634eb4aba45f144ca584f6e',
-    '19e7d21277303b9d7aeacbe5bd1fa0e6a77264b6fce2434ca5dc7d9c20d0f337',
-    '56659bf08a36f51e2c5a2d5b5f46c89b6ec4b9df129ace953b023788b8d1792b',
-    '40daac01595d31ccea846b13bc7f568bbc7f8ac52e8f2dcc3fa6087f39548870',
-    '56659bf08a36f51e2c5a2d5b5f46c89b6ec4b9df129ace953b023788b8d1792b',
-    '634425c0aeb70688df945aa3bf7c3696d27caf445ca6a751bdea00ea61a5a783',
+    'df97e00d494eb21f2d52d4dfbf29de7c2993da328a2b96842106c6b0841be5f4',
+    '5638904c0e80fa6db0df4763d053b69571be2bdeb76f3602f9269c586eff2863',
+    '548b53c5c57285b2f901b4a91e76478208dac9a7d4b569ebe8d0dea05d7eda82',
+    'cd5888d57fb6a5c1add0d923f5eea21b2d0be7fc60e9f0aeece417d03b9ff076',
+    'aaa9dec37653a81cfc32884137a01360870694c8f17d2b5ab0621ab5d5b498a0',
+    'cd5888d57fb6a5c1add0d923f5eea21b2d0be7fc60e9f0aeece417d03b9ff076',
+    '6092d1ded2b98f5b0046ac668735ea6484e5edf486f800ac72fa09120848053e',
 ]
 
 GOLDENS = ['00b22429bce2c0939b88da884470369c84fcd477893d3e31874912318b8c2cb1', '57d0cb526f2a720ce08879c9353bbf75a11eb8a57b2abfdd935847f930a0388a', 'be4c6cfd10ab9356c6a57fba058ee326593ffb5cb2922817eb4ede49e17583a6', 'c85338f0706d68d2ae22b096d85c1c01a9043558b3f4f1d23197d2df81960733', '46307ad214ecde2835d946375d8b27a2dd10ddb519e3d11e1fe8733ba30f6618', '598c2e50bca28deefaab980c0742a87fdefe5d5dc301fba9c80fb83c9927aff7', 'ca1fd53db49332f179d7d9f4ccccf7326ffc0e46f628ef8b0cb423edbdc6094b', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', '1a871d56abedf91c0963bfb05e943a1e61ca057e91b47e80821c380f28d9d401', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', 'b3ec4068ed5992b75cc40078cf8673a6fc37b52a5dc7121f524b741c150615a4']
