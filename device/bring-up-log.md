@@ -71,6 +71,15 @@ Observed results:
 - A hard-reset run started at `ticks_ms=536821614`, crossed the intentionally early wrap, and ended at `25743`; wrap-safe elapsed time was 75041 ms.
 - The owner observed the rendered numbers as stable with no flicker, resets, smell, noise, or heating, then disconnected panel AC before further work.
 
+## S6 — production display shell
+
+Status: passed on 2026-09-13 for issue #38.
+
+- The owner ran the manifest-scoped USB deployment; it preserved the existing device `settings.toml` and reported that all writes completed.
+- The production `code.py` booted automatically and rendered the complete dim-red `STARTING` frame on the 64×32 panel.
+- A Reset and a full cold boot both returned to the `STARTING` frame without manual intervention.
+- During the two-minute observation, the owner judged the text stable and comfortable and reported no flicker, random pixels, unexpected resets, smell, sparking, unusual noise, or noticeable heating.
+
 ## Remaining gates
 
 - Re-check dimming at final placement and in evening light.

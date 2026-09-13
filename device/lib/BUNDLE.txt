@@ -1,3 +1,8 @@
 Adafruit CircuitPython Bundle 10.x 20260910
 archive sha256: 300c0839ccac2073d28da87a26804c2342de13185c5a7f40d3e8865f276abd9a
 source: https://github.com/adafruit/Adafruit_CircuitPython_Bundle/releases/tag/20260910
+
+Vendored production subset (matching the 10.x bundle):
+adafruit_connection_manager.mpy 3.1.8 sha256 ce9fcb2120c883a00b3c17913653a00f7ead9db65d37100ae27c897ac7622319
+adafruit_requests.mpy 4.1.17 sha256 a744ff852cd82568b693fe6df62f1512da53a586381014f9c86ed6d162269adf
+adafruit_ticks.mpy 1.1.7 sha256 55d78ebc1b070c20888c70a739b623898be179eddb2bef33e3f0e25a8a759efa

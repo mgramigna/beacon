@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Standalone host check for Beacon's CircuitPython application."""
+
+import ast
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PRODUCTION_FILES = (ROOT / "code.py", ROOT / "beacon_app.py")
+CIRCUITPYTHON_MODULES = {
+    "board",
+    "displayio",
+    "framebufferio",
+    "rgbmatrix",
+    "time",
+}
+LOCAL_MODULES = {path.stem for path in PRODUCTION_FILES}
+SECRET_FILE_NAMES = {"settings.toml", "secrets.py"}
+SECRET_PATTERNS = (
+    re.compile(rb"BEACON_PRODUCTION_DEVICE_KEY\s*=\s*['\"][^'\"\r\n]+"),
+    re.compile(rb"CIRCUITPY_WIFI_PASSWORD\s*=\s*['\"][^'\"\r\n]+"),
+)
+
+
+def tracked_files():
+    result = subprocess.run(
+        ["git", "-C", str(ROOT.parent), "ls-files", "-z"],
+        check=True,
+        capture_output=True,
+    )
+    return [ROOT.parent / name.decode() for name in result.stdout.split(b"\0") if name]
+
+
+def check_syntax():
+    for source in PRODUCTION_FILES:
+        compile(source.read_bytes(), str(source), "exec")
+
+
+def check_imports():
+    allowed = CIRCUITPYTHON_MODULES | LOCAL_MODULES
+    for source in PRODUCTION_FILES:
+        tree = ast.parse(source.read_text(), filename=str(source))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module.split(".")[0]]
+            else:
+                continue
+            unknown = set(names) - allowed
+            if unknown:
+                raise RuntimeError("%s: unresolved imports: %s" % (source, sorted(unknown)))
+
+
+def check_secrets():
+    for path in tracked_files():
+        if path.name in SECRET_FILE_NAMES:
+            raise RuntimeError("local settings file is tracked: %s" % path)
+        data = path.read_bytes()
+        for pattern in SECRET_PATTERNS:
+            if pattern.search(data):
+                raise RuntimeError("possible committed secret in %s" % path)
+
+
+def run_tests():
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        raise RuntimeError("application behavior tests failed")
+
+
+def main():
+    checks = (
+        ("syntax", check_syntax),
+        ("imports", check_imports),
+        ("behavior", run_tests),
+        ("secrets", check_secrets),
+    )
+    for name, check in checks:
+        check()
+        print("DEVICE_CHECK", name, "PASS")
+    print("DEVICE_CHECK COMPLETE")
+
+
+if __name__ == "__main__":
+    main()

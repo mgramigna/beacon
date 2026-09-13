@@ -1,0 +1,6 @@
+# Copy this file to device/settings.toml, uncomment the keys, and add quoted
+# values locally. Never commit or share the completed file.
+#
+# CIRCUITPY_WIFI_SSID =
+# CIRCUITPY_WIFI_PASSWORD =
+# BEACON_PRODUCTION_DEVICE_KEY =
