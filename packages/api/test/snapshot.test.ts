@@ -216,7 +216,7 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
     const text = yield* response.text;
     expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096);
     const body = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))(text);
-    expect(Object.keys(body).sort()).toEqual(["clock", "services", "version"]);
+    expect(Object.keys(body).sort()).toEqual(["clock", "services", "version", "weather"]);
     expect(Object.keys(body.clock).sort()).toEqual(["referenceAt", "utcOffsetSeconds"]);
     expect(Object.keys(body.services).sort()).toEqual([
       "65_inbound",
@@ -259,11 +259,72 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
   ),
 );
 
+it.effect("maximum permitted combined payload stays within the firmware budget", () =>
+  Effect.gen(function* () {
+    const minimum = -8_640_000_000_000;
+    const maximalDeparture = {
+      departureAt: minimum,
+      source: "estimated" as const,
+      validatedAt: minimum,
+      validUntil: minimum,
+      flags: ["delayed_uncertain", "stale"] as const,
+    };
+    const maximalOutcome = {
+      state: "available" as const,
+      reasons: [
+        "estimated",
+        "scheduled",
+        "stale",
+        "delayed_uncertain",
+        "realtime_unavailable",
+        "lookup_failed",
+        "invalid_records",
+      ] as const,
+      departures: Array.from({ length: 3 }, () => maximalDeparture),
+    };
+    const maximal = {
+      version: 1,
+      clock: { referenceAt: minimum, utcOffsetSeconds: -86400 },
+      services: {
+        green_b_inbound: maximalOutcome,
+        green_b_outbound: maximalOutcome,
+        "65_inbound": maximalOutcome,
+      },
+      weather: {
+        state: "available",
+        provider: "nws",
+        units: { temperature: "fahrenheit", precipitation: "percent" },
+        checkedAt: minimum,
+        sourceUpdatedAt: minimum,
+        expiresAt: minimum + 21_600,
+        periods: Array.from({ length: 6 }, (_, index) => ({
+          startAt: minimum + index * 3600,
+          endAt: minimum + (index + 1) * 3600,
+          temperature: -200,
+          precipitation: null,
+        })),
+      },
+    };
+    const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(
+      yield* Schema.decodeUnknownEffect(Snapshot)(maximal, { onExcessProperty: "error" }),
+    );
+    expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(4096);
+  }),
+);
+
 // Mutate unknown values, never cast malformed data into a trusted service interface.
 const validSnapshot = {
   version: 1,
   clock: { referenceAt: winter, utcOffsetSeconds: -18000 },
   services: mixed,
+  weather: {
+    state: "unavailable",
+    provider: "nws",
+    units: { temperature: "fahrenheit", precipitation: "percent" },
+    checkedAt: winter,
+    expiresAt: winter,
+    periods: [],
+  },
 };
 const invalidSnapshots: ReadonlyArray<readonly [string, unknown]> = [
   ["version missing", { clock: validSnapshot.clock, services: mixed }],

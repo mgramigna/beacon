@@ -13,6 +13,7 @@ import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { Pipeline } from "../src/pipeline.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
 import { FixtureTransport } from "../src/source-fixtures.ts";
+import { Weather } from "../src/weather.ts";
 
 /**
  * Cross-feature acceptance for #20: the finished pipeline (validated source
@@ -50,12 +51,17 @@ const countingFixture = () => {
   };
 };
 
-const client = <A, E, R>(outcomes: Layer.Layer<A, E, R>, credential: string | undefined) =>
+const client = <A, E, R>(
+  outcomes: Layer.Layer<A, E, R>,
+  credential: string | undefined,
+  weather: Layer.Layer<Weather.Service> = Weather.available,
+) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
       SnapshotHandlersLive.pipe(
-        Layer.provide(SnapshotApplication.layer),
+        Layer.provide(SnapshotApplication.layerWithWeather),
         Layer.provide(outcomes),
+        Layer.provide(weather),
         Layer.provide(auth),
       ),
       auth,
@@ -89,6 +95,8 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
     expect(response.status).toBe(200);
     expect(new TextEncoder().encode(yield* response.text).byteLength).toBeLessThanOrEqual(4096);
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+    expect(body.weather.state).toBe("available");
+    expect(body.weather.periods).toHaveLength(6);
     for (const outcome of Object.values(body.services)) {
       // Ordinary V3-shaped predictions stay unresolved at the evidence gate:
       // the real pipeline serves scheduled fallback and says so.
@@ -113,6 +121,28 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
     expect(upstream.calls()).toBe(cold); // nothing due within the refresh ages
   }),
 );
+
+for (const [state, weather, periodCount] of [
+  ["available", Weather.available, 6],
+  ["stale", Weather.stale, 6],
+  ["partial", Weather.partial, 3],
+  ["unavailable", Weather.unavailable, 0],
+] as const) {
+  it.effect(`serves deterministic ${state} weather through the authenticated boundary`, () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(referenceAt * 1000);
+      const upstream = countingFixture();
+      const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, weather);
+      const [body, response] = yield* api.snapshot.get({ responseMode: "decoded-and-response" });
+      expect(response.status).toBe(200);
+      expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+      expect(body.weather.state).toBe(state);
+      expect(body.weather.periods).toHaveLength(periodCount);
+      // Weather degradation never contaminates independently useful transit.
+      for (const outcome of Object.values(body.services)) expect(outcome.state).toBe("available");
+    }),
+  );
+}
 
 it.effect("revalidates cached timetable pages conditionally after the refresh age", () =>
   Effect.gen(function* () {
@@ -152,6 +182,40 @@ it.effect("rejects excess authenticated polling before any upstream work", () =>
     yield* TestClock.adjust("15 seconds");
     expect((yield* api.snapshot.get()).version).toBe(1);
     expect(upstream.calls()).toBe(12); // refill grants without new upstream work
+  }),
+);
+
+it.effect("authentication and allowance run before weather preparation", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    let preparations = 0;
+    const observed = Layer.succeed(Weather.Service, {
+      prepare: Effect.fn("ObservedWeather.prepare")(() =>
+        Effect.sync(() => {
+          preparations++;
+          return {
+            select: (at: number) => ({
+              state: "unavailable" as const,
+              provider: "nws" as const,
+              units: { temperature: "fahrenheit" as const, precipitation: "percent" as const },
+              checkedAt: at,
+              expiresAt: at,
+              periods: [],
+            }),
+          };
+        }),
+      ),
+    });
+    const upstream = countingFixture();
+    const denied = yield* client(Pipeline.fixtureOutcomes(upstream.layer), undefined, observed);
+    expect((yield* denied.snapshot.get({ responseMode: "response-only" })).status).toBe(401);
+    expect(preparations).toBe(0);
+    const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, observed);
+    const responses = yield* Effect.forEach([1, 2, 3, 4, 5], () =>
+      api.snapshot.get({ responseMode: "response-only" }),
+    );
+    expect(responses.filter((response) => response.status === 429)).toHaveLength(1);
+    expect(preparations).toBe(4);
   }),
 );
 

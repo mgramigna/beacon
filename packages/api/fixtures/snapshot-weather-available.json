@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "clock": { "referenceAt": 1894708800, "utcOffsetSeconds": -18000 },
+  "services": {
+    "green_b_inbound": {
+      "state": "unavailable",
+      "reasons": ["realtime_unavailable", "lookup_failed"],
+      "departures": []
+    },
+    "green_b_outbound": {
+      "state": "unavailable",
+      "reasons": ["realtime_unavailable", "lookup_failed"],
+      "departures": []
+    },
+    "65_inbound": {
+      "state": "unavailable",
+      "reasons": ["realtime_unavailable", "lookup_failed"],
+      "departures": []
+    }
+  },
+  "weather": {
+    "state": "available",
+    "provider": "nws",
+    "units": { "temperature": "fahrenheit", "precipitation": "percent" },
+    "checkedAt": 1894708740,
+    "sourceUpdatedAt": 1894708200,
+    "expiresAt": 1894712400,
+    "periods": [
+      { "startAt": 1894708800, "endAt": 1894712400, "temperature": 32, "precipitation": 0 },
+      { "startAt": 1894712400, "endAt": 1894716000, "temperature": 33, "precipitation": 10 },
+      { "startAt": 1894716000, "endAt": 1894719600, "temperature": 34, "precipitation": 20 },
+      { "startAt": 1894719600, "endAt": 1894723200, "temperature": 35, "precipitation": 30 },
+      { "startAt": 1894723200, "endAt": 1894726800, "temperature": 36, "precipitation": 40 },
+      { "startAt": 1894726800, "endAt": 1894730400, "temperature": 37, "precipitation": 50 }
+    ]
+  }
+}

@@ -109,6 +109,74 @@ export const ServiceOutcomes = Schema.Struct({
 });
 export interface ServiceOutcomes extends Schema.Schema.Type<typeof ServiceOutcomes> {}
 
+export const WeatherPeriod = Schema.Struct({
+  startAt: UnixSeconds.annotateKey({
+    description: "Inclusive UTC hour boundary in Unix seconds; divisible by 3600.",
+  }),
+  endAt: UnixSeconds.annotateKey({
+    description: "Exclusive UTC hour boundary in Unix seconds; exactly 3600 seconds after startAt.",
+  }),
+  temperature: Schema.Int.check(Schema.isBetween({ minimum: -200, maximum: 200 })).annotate({
+    description: "Forecast air temperature in integer degrees Fahrenheit.",
+  }),
+  precipitation: Schema.NullOr(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ).annotate({
+    description:
+      "Forecast precipitation probability in integer percent; null means unknown, never zero.",
+  }),
+})
+  .check(
+    Schema.makeFilter(
+      (period) => period.startAt % 3600 === 0 && period.endAt === period.startAt + 3600,
+    ),
+  )
+  .annotate({ identifier: "WeatherPeriod" });
+export interface WeatherPeriod extends Schema.Schema.Type<typeof WeatherPeriod> {}
+
+export const WeatherOutcome = Schema.Struct({
+  state: Schema.Literals(["available", "stale", "partial", "unavailable"]).annotate({
+    description:
+      "available: complete current fixture horizon; stale: retained usable forecast with old underlying data; partial: fewer periods or unknown values; unavailable: no usable periods. State is independent of transit.",
+  }),
+  provider: Schema.Literal("nws").annotate({
+    description:
+      "National Weather Service forecast source identity; not a current observation or warning feed.",
+  }),
+  units: Schema.Struct({
+    temperature: Schema.Literal("fahrenheit"),
+    precipitation: Schema.Literal("percent"),
+  }),
+  checkedAt: UnixSeconds.annotateKey({
+    description: "When Beacon last checked this provider outcome, in Unix seconds.",
+  }),
+  sourceUpdatedAt: Schema.optionalKey(UnixSeconds).annotate({
+    description:
+      "Provider's underlying forecast update instant when supplied; absence means unknown.",
+  }),
+  expiresAt: UnixSeconds.annotateKey({
+    description:
+      "Exclusive display deadline. Clients must not display periods at or after this instant.",
+  }),
+  periods: Schema.Array(WeatherPeriod).check(Schema.isMaxLength(6)).annotate({
+    description: "Zero to six consecutive, ascending UTC-hour forecast periods.",
+  }),
+})
+  .check(
+    Schema.makeFilter((weather) => {
+      if ((weather.state === "unavailable") !== (weather.periods.length === 0)) return false;
+      return weather.periods.every(
+        (period, index) => index === 0 || weather.periods[index - 1]?.endAt === period.startAt,
+      );
+    }),
+  )
+  .annotate({
+    identifier: "WeatherOutcome",
+    description:
+      "Independent deterministic NWS weather outcome. Optional fields are unknown when absent; nullable precipitation is unknown when null.",
+  });
+export interface WeatherOutcome extends Schema.Schema.Type<typeof WeatherOutcome> {}
+
 export const Snapshot = Schema.Struct({
   version: Schema.Literal(1).annotate({ description: "Wire contract version; always 1." }),
   clock: Schema.Struct({
@@ -129,59 +197,88 @@ export const Snapshot = Schema.Struct({
       "Server selection clock, still useful when every service is unavailable. Does not establish transit-observation freshness.",
   }),
   services: ServiceOutcomes,
-}).annotate({
-  identifier: "Snapshot",
-  description:
-    "Version 1 boarding-departure snapshot. HTTP 200 may contain any mix of available, empty and unavailable services, including all unavailable. Responses are no-store; source validation deadlines are preserved rather than renewed by snapshot selection.",
-  examples: [
-    {
-      version: 1,
-      clock: { referenceAt: 1736956800, utcOffsetSeconds: -18000 },
-      services: {
-        green_b_inbound: {
-          state: "available",
-          reasons: ["scheduled", "realtime_unavailable", "invalid_records"],
-          departures: [
-            {
-              departureAt: 1736957100,
-              source: "scheduled",
-              validatedAt: 1736956800,
-              validUntil: 1737043200,
-              flags: [],
-            },
-          ],
-        },
-        green_b_outbound: { state: "empty", reasons: [], departures: [] },
-        "65_inbound": {
+  weather: WeatherOutcome,
+})
+  .check(
+    Schema.makeFilter((snapshot) => {
+      const { referenceAt } = snapshot.clock;
+      const { weather } = snapshot;
+      if (weather.checkedAt > referenceAt) return false;
+      if (weather.sourceUpdatedAt !== undefined && weather.sourceUpdatedAt > weather.checkedAt)
+        return false;
+      if (weather.state !== "unavailable" && weather.expiresAt <= referenceAt) return false;
+      return weather.periods.every((period) => period.endAt > referenceAt);
+    }),
+  )
+  .annotate({
+    identifier: "Snapshot",
+    description:
+      "Strict combined version 1 clock, transit and weather snapshot. HTTP 200 may contain any mix of transit outcomes and an independently unavailable weather outcome. Responses are no-store; source validation deadlines are preserved rather than renewed by snapshot selection.",
+    examples: [
+      {
+        version: 1,
+        clock: { referenceAt: 1736956800, utcOffsetSeconds: -18000 },
+        weather: {
           state: "unavailable",
-          reasons: ["realtime_unavailable", "lookup_failed"],
-          departures: [],
+          provider: "nws",
+          units: { temperature: "fahrenheit", precipitation: "percent" },
+          checkedAt: 1736956800,
+          expiresAt: 1736956800,
+          periods: [],
+        },
+        services: {
+          green_b_inbound: {
+            state: "available",
+            reasons: ["scheduled", "realtime_unavailable", "invalid_records"],
+            departures: [
+              {
+                departureAt: 1736957100,
+                source: "scheduled",
+                validatedAt: 1736956800,
+                validUntil: 1737043200,
+                flags: [],
+              },
+            ],
+          },
+          green_b_outbound: { state: "empty", reasons: [], departures: [] },
+          "65_inbound": {
+            state: "unavailable",
+            reasons: ["realtime_unavailable", "lookup_failed"],
+            departures: [],
+          },
         },
       },
-    },
-    {
-      version: 1,
-      clock: { referenceAt: 1736956800, utcOffsetSeconds: -18000 },
-      services: {
-        green_b_inbound: {
+      {
+        version: 1,
+        clock: { referenceAt: 1736956800, utcOffsetSeconds: -18000 },
+        weather: {
           state: "unavailable",
-          reasons: ["realtime_unavailable", "lookup_failed"],
-          departures: [],
+          provider: "nws",
+          units: { temperature: "fahrenheit", precipitation: "percent" },
+          checkedAt: 1736956800,
+          expiresAt: 1736956800,
+          periods: [],
         },
-        green_b_outbound: {
-          state: "unavailable",
-          reasons: ["realtime_unavailable", "lookup_failed"],
-          departures: [],
-        },
-        "65_inbound": {
-          state: "unavailable",
-          reasons: ["realtime_unavailable", "lookup_failed"],
-          departures: [],
+        services: {
+          green_b_inbound: {
+            state: "unavailable",
+            reasons: ["realtime_unavailable", "lookup_failed"],
+            departures: [],
+          },
+          green_b_outbound: {
+            state: "unavailable",
+            reasons: ["realtime_unavailable", "lookup_failed"],
+            departures: [],
+          },
+          "65_inbound": {
+            state: "unavailable",
+            reasons: ["realtime_unavailable", "lookup_failed"],
+            departures: [],
+          },
         },
       },
-    },
-  ],
-});
+    ],
+  });
 export interface Snapshot extends Schema.Schema.Type<typeof Snapshot> {}
 
 export class SnapshotUnavailable extends Schema.TaggedError<SnapshotUnavailable>()(

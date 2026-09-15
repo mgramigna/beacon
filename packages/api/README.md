@@ -1,6 +1,6 @@
 # Snapshot API
 
-Authenticated Effect v4 `GET /v1/snapshot`, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
+Authenticated Effect v4 `GET /v1/snapshot` serving the strict combined v1 clock, transit, and weather contract, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. Weather is an independent deterministic NWS fixture adapter in this API-first slice, so no mode makes a live weather-provider request. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
 
 ## Local development (Node 24)
 
@@ -37,9 +37,9 @@ The listener binds only `127.0.0.1`. A local HTTP listener is **not production H
 
 ### Mode selection
 
-- **fixture (default)** — the real transit pipeline over a deterministic, clock-relative synthetic MBTA transport: full-day timetable pages per Boston D−1/D/D+1 with conditional `If-Modified-Since`/304 revalidation, and V3-shaped predictions that carry no service-day proof, exactly like the pinned live serializer. Needs no MBTA key, performs no external MBTA requests, and ignores any configured `MBTA_API_KEY`.
-- **engine** — the same fixture transport plus a clearly labeled **synthetic dated-evidence provider** (trip identifiers embed a date). This demonstrates prediction precedence/uncertainty rules whose event identity the current public V3 facts cannot establish. It is a synthetic proof input, **never** a claim about live V3 payloads.
-- **live** — the version-pinned MBTA V3 adapter with `MBTA_API_KEY` (and `DEVICE_KEY`) read through Effect `Config`. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
+- **fixture (default)** — the real transit pipeline plus deterministic `available` weather over a clock-relative synthetic MBTA transport: full-day timetable pages per Boston D−1/D/D+1 with conditional `If-Modified-Since`/304 revalidation, and V3-shaped predictions that carry no service-day proof, exactly like the pinned live serializer. Needs no MBTA key, performs no external MBTA requests, and ignores any configured `MBTA_API_KEY`.
+- **engine** — the same fixture transport, deterministic `partial` weather, plus a clearly labeled **synthetic dated-evidence provider** (trip identifiers embed a date). This demonstrates prediction precedence/uncertainty rules whose event identity the current public V3 facts cannot establish. It is a synthetic proof input, **never** a claim about live V3 payloads.
+- **live** — the version-pinned MBTA V3 adapter with deterministic `stale` weather and `MBTA_API_KEY` (and `DEVICE_KEY`) read through Effect `Config`. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
 
 The startup log names the mode; credentials are never printed.
 
@@ -63,6 +63,12 @@ With the local server running, open:
 
 Use your configured port if different from 3000. Both documentation routes are intentionally public (no bearer key required) and generated from `SnapshotApi`; they do not fetch transit data. Snapshot requests still require authentication. For Swagger's **Authorize** dialog, enter only your local nonproduction device key; never share the key with the specification. Documentation routes do not remove the server's startup configuration requirements.
 
+### Combined v1 weather contract
+
+`weather` is always present and independent of `services`. Its `state` is `available`, `stale`, `partial`, or `unavailable`; provider identity is always `nws`; units are explicitly `fahrenheit` and `percent`. `checkedAt`, optional `sourceUpdatedAt`, and exclusive `expiresAt` are integer Unix seconds. Absence of `sourceUpdatedAt` means unknown. `periods` contains at most six consecutive UTC-hour ranges (`startAt` inclusive, `endAt` exclusive), integer Fahrenheit `temperature`, and integer 0–100 `precipitation` or `null` when unknown (never interpret null as zero). Unavailable weather has no periods but preserves clock and transit. Unknown keys, vocabulary, units, fractional/out-of-range values, non-hour boundaries, gaps, and overlong arrays are rejected rather than ignored or truncated.
+
+Representative server-encoded responses for all four weather states live in [`fixtures/`](./fixtures/) for later firmware tests. The complete encoded UTF-8 response remains limited to 4,096 bytes.
+
 ## Troubleshooting
 
 - **401** — the bearer key is absent, malformed, or wrong. Keys are exactly 64 hexadecimal characters. Invalid credentials never reach cached data or the MBTA; check that the server's `.env` and your shell agree, then restart the listener.
@@ -74,14 +80,15 @@ Use your configured port if different from 3000. Both documentation routes are i
 
 ## Composition
 
-- `schema.ts`: v1 wire schemas, fixed service IDs, bounded vocabulary and arrays.
+- `schema.ts`: strict combined v1 wire schemas, fixed service IDs, explicit weather source/units/freshness, bounded vocabulary and arrays.
 - `normalized-outcomes.ts`: `NormalizedOutcomes.Service.prepare()` completes upstream work and returns a request-local coherent `Prepared` view with a pure, synchronous `select(referenceAt)` function. The reference is integer Unix seconds, matching the wire clock. Selection must not read another clock, perform I/O, or mutate shared state; capture required state during preparation, not lazily from a mutable cache.
 - `scheduled-outcomes.ts`: internal `ScheduledOutcomes.layer` implements the seam using the real `MbtaSource.Service`, with shared refresh coordination, retained evidence and exact policy. See [scheduled composition, retention and identity evidence](./scheduled-outcomes.md) for guarantees and limits.
 - `mbta-source.ts`: the version-pinned MBTA adapter (bounds, conditional revalidation, redaction). `MbtaSource.layer` requires `MBTA_API_KEY` through Config and fails closed; `MbtaSource.layerWithKey` serves offline fixture compositions that own a synthetic, non-secret credential.
 - `identity-evidence.ts`: the fail-closed prediction service-day evidence boundary. Fixture mode retains `v3Gate`; `synthetic` providers are explicitly engine-scenario-only. Live mode uses `gtfs-rt-evidence.ts` to acquire MBTA's public TripUpdates JSON and strictly join fresh dated trip/stop evidence to V3 facts. See [evidence policy and acquisition bounds](gtfs-rt-evidence.md).
 - `source-fixtures.ts`: the clock-relative fixture transport (timetable pages per explicit day with Last-Modified/304 support; V3-shaped undated predictions) and the engine-scenario evidence provider.
 - `pipeline.ts`: the three finished compositions — `fixtureOutcomes`, `engineOutcomes`, `liveOutcomes` — plus `modeConfig`/`modeOutcomes` for `BEACON_MODE` selection.
-- `snapshot.ts`: `SnapshotApplication.Service.get()` authenticates (middleware), takes the instance-local allowance, awaits preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
+- `weather.ts`: independent weather service and deterministic available/stale/partial/unavailable fixture layers. Preparation is awaited separately from selection; no live provider call is made.
+- `snapshot.ts`: `SnapshotApplication.Service.get()` authenticates (middleware), takes the instance-local allowance, awaits transit and weather preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
 - `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including cached data.
 - `protection.ts`: the instance-local device request allowance: capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. Rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing.
 - `http.ts`: `SnapshotApi`, group `snapshot`, endpoint `get`, and thin `SnapshotHandlersLive`.

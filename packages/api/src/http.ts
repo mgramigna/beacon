@@ -18,14 +18,14 @@ export const SnapshotApi = HttpApi.make("beacon")
       title: "Beacon API",
       version: "1.0.0",
       description:
-        "Authenticated boarding-departure snapshots for three fixed MBTA services near Washington Street, Boston. Service-level degradation is returned in successful snapshots. All timestamps are integer Unix seconds, not milliseconds. Documentation routes are public; snapshot requests require a provisioned device key.",
+        "Authenticated combined clock, transit, and deterministic NWS weather snapshots for three fixed MBTA services near Washington Street, Boston. Transit and weather degrade independently in successful snapshots. All timestamps are integer Unix seconds, not milliseconds. Documentation routes are public; snapshot requests require a provisioned device key.",
     }),
   )
   .add(
     HttpApiGroup.make("snapshot")
       .annotate(
         OpenApi.Description,
-        "A coherent server clock and independent outcomes for all three fixed services.",
+        "A coherent server clock with independent outcomes for all three fixed transit services and weather.",
       )
       .add(
         HttpApiEndpoint.get("get", "/v1/snapshot", {
@@ -35,9 +35,10 @@ export const SnapshotApi = HttpApi.make("beacon")
           .annotateMerge(
             OpenApi.annotations({
               identifier: "getSnapshot",
-              summary: "Get transit snapshot",
+              summary: "Get combined clock, transit, and weather snapshot",
               description: [
-                "Returns up to three boarding departures per service within the next 90 minutes, plus the server selection clock. No request parameters or body are required.",
+                "Returns up to three boarding departures per service within the next 90 minutes, at most six UTC-hour NWS forecast periods, and one shared server selection clock. No request parameters or body are required.",
+                "Weather state is available, stale, partial, or unavailable and never changes a transit outcome. Temperatures are integer Fahrenheit; precipitation is integer percent or null when unknown. sourceUpdatedAt is omitted when the provider update instant is unknown. expiresAt is the exclusive display deadline.",
                 "HTTP 200 can include available, empty or unavailable outcomes, including all services unavailable. Scheduled departures are timetable fallback, not live tracking. Ordinary live V3 predictions currently lack proven service-day identity and are omitted; do not present scheduled fallback as live predictions.",
                 "Poll no faster than once every 15 seconds in steady state. One application instance shares an allowance of four requests, refilling one request every 15 seconds. HTTP 429 has an empty body: wait at least the Retry-After number of seconds before retrying, rather than decoding a snapshot.",
                 "HTTP 401 means the device key is missing, malformed or incorrect; correct credentials rather than repeatedly retrying. HTTP 500 is a redacted whole-request failure, not a service-level unavailable state. Upstream failures normally appear as degraded HTTP 200 outcomes rather than forwarded upstream status codes.",

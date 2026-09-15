@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { OfflineFixtures } from "./fixtures.ts";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
 import { applicationLayer } from "./web.ts";
+import { Weather } from "./weather.ts";
 
 export const portConfig = Config.schema(
   Schema.FiniteFromString.pipe(
@@ -18,10 +19,11 @@ export const portConfig = Config.schema(
  */
 export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
+  weather: Layer.Layer<Weather.Service> = Weather.available,
 ) {
   const port = yield* portConfig;
   // Acquire the application first so it is disposed only after the listener.
-  const handler = yield* HttpRouter.toHttpEffect(applicationLayer(outcomes));
+  const handler = yield* HttpRouter.toHttpEffect(applicationLayer(outcomes, undefined, weather));
   const server = createServer();
   const pendingCloses = new Set<Promise<void>>();
   const trackClose = (resource: { once(event: "close", listener: () => void): void }) => {
@@ -68,9 +70,10 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
  * build `serve` directly for address access. */
 export const serverLayer = <E = never>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
+  weather: Layer.Layer<Weather.Service> = Weather.available,
 ) =>
   Layer.effectDiscard(
-    Effect.tap(serve(outcomes), (address) =>
+    Effect.tap(serve(outcomes, weather), (address) =>
       address._tag === "TcpAddress"
         ? Effect.log(`listening on http://${address.hostname}:${address.port}/v1/snapshot`)
         : Effect.log(`listening on ${address.path}/v1/snapshot`),
