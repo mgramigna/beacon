@@ -17,9 +17,9 @@ export const portConfig = Config.schema(
 /** Scoped offline listener. The returned address contains the actual ephemeral port.
  * Close the owning scope to stop accepting connections and cancel active requests.
  */
-export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
+export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = never>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
-  weather: Layer.Layer<Weather.Service> = Weather.available,
+  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
 ) {
   const port = yield* portConfig;
   // Acquire the application first so it is disposed only after the listener.
@@ -68,9 +68,9 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never>(
 /** Whole-server layer: acquires the listener and serves the application until
  * the owning scope closes. Entrypoints run this through Layer.launch; tests
  * build `serve` directly for address access. */
-export const serverLayer = <E = never>(
+export const serverLayer = <E = never, EW = never>(
   outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
-  weather: Layer.Layer<Weather.Service> = Weather.available,
+  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
 ) =>
   Layer.effectDiscard(
     Effect.tap(serve(outcomes, weather), (address) =>

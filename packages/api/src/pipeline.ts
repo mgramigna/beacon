@@ -66,10 +66,10 @@ export const modeConfig = Config.literals(["fixture", "engine", "live"], "BEACON
 export const modeOutcomes = (mode: "fixture" | "engine" | "live") =>
   mode === "live" ? liveOutcomes() : mode === "engine" ? engineOutcomes() : fixtureOutcomes();
 
-/** Weather remains an independent deterministic adapter in every composition;
- * live mode deliberately makes no provider request in this API-first slice. */
+/** Fixture modes stay fully offline; explicit live mode acquires and retains NWS
+ * forecasts for the configured representative point. */
 export const modeWeather = (mode: "fixture" | "engine" | "live") =>
-  mode === "live" ? Weather.stale : mode === "engine" ? Weather.partial : Weather.available;
+  mode === "live" ? Weather.live : mode === "engine" ? Weather.partial : Weather.available;
 
 /** Human-readable composition description for entrypoint startup logs. */
 export const modeDescription = (mode: "fixture" | "engine" | "live") =>

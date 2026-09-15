@@ -1,6 +1,6 @@
 # Snapshot API
 
-Authenticated Effect v4 `GET /v1/snapshot` serving the strict combined v1 clock, transit, and weather contract, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. Weather is an independent deterministic NWS fixture adapter in this API-first slice, so no mode makes a live weather-provider request. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
+Authenticated Effect v4 `GET /v1/snapshot` serving the strict combined v1 clock, transit, and weather contract, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. Weather is independent of transit: fixture modes use deterministic weather, while explicit live mode uses the cached NWS adapter. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
 
 ## Local development (Node 24)
 
@@ -12,6 +12,10 @@ DEVICE_KEY=<your independently generated nonproduction key>
 
 # Required only for BEACON_MODE=live. Absent in fixture/engine modes.
 MBTA_API_KEY=<your MBTA developer key>
+WEATHER_LATITUDE=<approved representative point latitude>
+WEATHER_LONGITUDE=<approved representative point longitude>
+# Printable identifying contact, as required by NWS (email or website).
+NWS_USER_AGENT=Beacon weather (<your contact>)
 
 # Optional: 0-65535, default 3000; 0 selects an ephemeral port (printed at startup).
 PORT=3000
@@ -39,7 +43,7 @@ The listener binds only `127.0.0.1`. A local HTTP listener is **not production H
 
 - **fixture (default)** — the real transit pipeline plus deterministic `available` weather over a clock-relative synthetic MBTA transport: full-day timetable pages per Boston D−1/D/D+1 with conditional `If-Modified-Since`/304 revalidation, and V3-shaped predictions that carry no service-day proof, exactly like the pinned live serializer. Needs no MBTA key, performs no external MBTA requests, and ignores any configured `MBTA_API_KEY`.
 - **engine** — the same fixture transport, deterministic `partial` weather, plus a clearly labeled **synthetic dated-evidence provider** (trip identifiers embed a date). This demonstrates prediction precedence/uncertainty rules whose event identity the current public V3 facts cannot establish. It is a synthetic proof input, **never** a claim about live V3 payloads.
-- **live** — the version-pinned MBTA V3 adapter with deterministic `stale` weather and `MBTA_API_KEY` (and `DEVICE_KEY`) read through Effect `Config`. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
+- **live** — the version-pinned MBTA V3 adapter and NWS hourly adapter, with `MBTA_API_KEY`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `NWS_USER_AGENT`, and `DEVICE_KEY` read through Effect `Config`. The coordinates are one owner-approved representative point and are never logged. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
 
 The startup log names the mode; credentials are never printed.
 
@@ -87,7 +91,7 @@ Representative server-encoded responses for all four weather states live in [`fi
 - `identity-evidence.ts`: the fail-closed prediction service-day evidence boundary. Fixture mode retains `v3Gate`; `synthetic` providers are explicitly engine-scenario-only. Live mode uses `gtfs-rt-evidence.ts` to acquire MBTA's public TripUpdates JSON and strictly join fresh dated trip/stop evidence to V3 facts. See [evidence policy and acquisition bounds](gtfs-rt-evidence.md).
 - `source-fixtures.ts`: the clock-relative fixture transport (timetable pages per explicit day with Last-Modified/304 support; V3-shaped undated predictions) and the engine-scenario evidence provider.
 - `pipeline.ts`: the three finished compositions — `fixtureOutcomes`, `engineOutcomes`, `liveOutcomes` — plus `modeConfig`/`modeOutcomes` for `BEACON_MODE` selection.
-- `weather.ts`: independent weather service and deterministic available/stale/partial/unavailable fixture layers. Preparation is awaited separately from selection; no live provider call is made.
+- `weather.ts`: independent weather service, deterministic fixture layers, and the live NWS adapter. The adapter discovers `forecastHourly` through `/points`, rechecks that mapping every 24 hours, sends the identifying User-Agent and `application/geo+json` Accept header, strictly normalizes hourly Fahrenheit periods, and bounds provider bodies to 512 KiB. Its instance-local, request-driven cache refreshes no more often than 30 minutes (and honors longer provider cache guidance), coalesces concurrent callers, retries transient request failures with bounded exponential backoff, and applies one eight-second deadline to discovery, requests, body reads, and retries. Failed attempts cool down for 30 seconds. The last valid generation becomes stale after one hour and unavailable after six hours or loss of all full upcoming periods. Parallel instances and cold starts may duplicate acquisition; no shared or scheduled cache is promised.
 - `snapshot.ts`: `SnapshotApplication.Service.get()` authenticates (middleware), takes the instance-local allowance, awaits transit and weather preparation, captures one final instant, derives Boston's `America/New_York` offset, and supplies the same `referenceAt` to selection and the serialized clock. It then validates outcomes and the actual encoded body budget. No upstream work is allowed after capture. Source timestamps, deadlines, reasons and flags are preserved, not renewed.
 - `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including cached data.
 - `protection.ts`: the instance-local device request allowance: capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. Rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing.

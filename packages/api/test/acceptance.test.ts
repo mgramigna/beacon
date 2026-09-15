@@ -51,10 +51,10 @@ const countingFixture = () => {
   };
 };
 
-const client = <A, E, R>(
+const client = <A, E, R, EW = never>(
   outcomes: Layer.Layer<A, E, R>,
   credential: string | undefined,
-  weather: Layer.Layer<Weather.Service> = Weather.available,
+  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
 ) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
@@ -143,6 +143,58 @@ for (const [state, weather, periodCount] of [
     }),
   );
 }
+
+it.effect("serves normalized simulated NWS data through the authenticated API", () => {
+  let weatherCalls = 0;
+  const weatherTransport: Transport = (request, url) => {
+    weatherCalls++;
+    const body = url.pathname.startsWith("/points/")
+      ? {
+          properties: {
+            forecastHourly: "https://api.weather.gov/gridpoints/BOX/70,76/forecast/hourly",
+          },
+        }
+      : {
+          properties: {
+            updateTime: new Date((referenceAt - 600) * 1000)
+              .toISOString()
+              .replace(".000Z", ".123Z"),
+            periods: Array.from({ length: 7 }, (_, index) => ({
+              startTime: new Date((referenceAt + index * 3600) * 1000).toISOString(),
+              endTime: new Date((referenceAt + (index + 1) * 3600) * 1000).toISOString(),
+              temperature: 40 + index,
+              temperatureUnit: "F",
+              probabilityOfPrecipitation: {
+                unitCode: "wmoUnit:percent",
+                value: index === 1 ? null : index * 10,
+              },
+            })),
+          },
+        };
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status: 200 })),
+    );
+  };
+  const nws = Weather.layerWithOptions({
+    latitude: 42.1,
+    longitude: -71.2,
+    userAgent: "Beacon acceptance (test@example.com)",
+  }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(weatherTransport))));
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    const upstream = countingFixture();
+    const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, nws);
+    const first = yield* api.snapshot.get();
+    expect(first.weather.state).toBe("partial");
+    expect(first.weather.periods).toHaveLength(6);
+    expect(first.weather.sourceUpdatedAt).toBe(referenceAt - 600);
+    expect(first.weather.periods[1]?.precipitation).toBeNull();
+    expect(weatherCalls).toBe(2);
+    for (const outcome of Object.values(first.services)) expect(outcome.state).toBe("available");
+    yield* api.snapshot.get();
+    expect(weatherCalls).toBe(2);
+  });
+});
 
 it.effect("revalidates cached timetable pages conditionally after the refresh age", () =>
   Effect.gen(function* () {
