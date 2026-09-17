@@ -41,7 +41,7 @@ python3 device/preview.py
 open device/weather-preview.svg
 ```
 
-The preview uses the API-owned fresh, partial, stale, unavailable, extreme, and time-boundary fixtures. Regenerate it whenever framebuffer rendering changes.
+The preview uses the API-owned fresh, partial, stale, unavailable, extreme, and time-boundary fixtures. Regenerate it whenever framebuffer rendering changes. The controller regression gate additionally advances controlled monotonic time through exact screen/hour boundaries, all six buffered periods, local midnight/year rollover, both DST transitions, tick wrap, blocked requests, independent transit/weather expiry, unsynchronized startup, and recovery. Tests observe only complete frames, accepted outcomes, and fetch scheduling through `Controller.step(...)`; transport tests use `beacon_network.fetch()`.
 
 ## Deploy over USB
 
@@ -54,7 +54,7 @@ Deployment refuses an absent/non-CircuitPython/unwritable volume and insufficien
 
 ## Physical acceptance
 
-Deployment now makes an authenticated production request; obtain owner authorization before deploying. Keep existing board settings in place (deployment preserves them).
+Deployment now makes an authenticated production request; obtain owner authorization before deploying. Keep existing board settings in place (deployment preserves them). Deterministic acceptance does not replace the checks below: the API's complete weather acquisition path permits up to eight seconds, while each device HTTP operation has a two-second timeout, so measure actual end-to-end snapshot latency on hardware and confirm display legibility before release.
 
 1. Attach a serial monitor, deploy, and press Reset once. Expect `BEACON_STATE STARTING`, then recurring `BEACON_FETCH ACCEPTED state accepted elapsed_ms … next_ms 30000` and `BEACON_MEMORY free …` about every 30 seconds. Rejected requests safely report only their state, elapsed time, and next delay; diagnostics never include settings, authorization, exception text, or response bodies.
 2. Verify `GREEN B`, `BUS 65`, and clock/weather rotate about every eight seconds. Transit screens should show `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. The weather screen should show local date/time, NWS, and up to three hourly temperature/precipitation columns. Confirm countdowns and the clock change smoothly across network polls and that no row remains after its displayed instant. Valid empty/unavailable outcomes must display honest transit or weather messages. If old-data fixtures are available, confirm amber `OLD DATA`/`STALE` indications are distinct from blue values and eventual red `OFFLINE`/`NO WEATHER` states; production may remain continuously fresh and never naturally show these states.

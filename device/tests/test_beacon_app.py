@@ -457,6 +457,177 @@ class ProductionTest(unittest.TestCase):
         green, _ = controller.step(48000)
         self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
 
+    def test_exact_screen_boundaries_and_large_step_cycle_catch_up(self):
+        value = snapshot()
+        controller = Controller()
+        green, _ = controller.step(0, response(value))
+        before_bus, _ = controller.step(7999)
+        bus, _ = controller.step(8000)
+        before_weather, _ = controller.step(15999)
+        weather, _ = controller.step(16000)
+        before_green, _ = controller.step(23999)
+        green_again, _ = controller.step(24000)
+        self.assertEqual(before_bus[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(before_weather[:8 * WIDTH], bus[:8 * WIDTH])
+        self.assertEqual(before_green[:7 * WIDTH], weather[:7 * WIDTH])
+        self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
+
+        # A synchronous request can block across several whole cycles. The
+        # first frame after return reflects the resulting cycle position.
+        blocked = Controller()
+        blocked.step(0, response(value))
+        blocked.step(30000)  # request begins six seconds into Green-B
+        caught_up, _ = blocked.step(47000, {'failure': 'timeout'})
+        comparison = Controller()
+        comparison.step(0, response(value))
+        expected, _ = comparison.step(47000)
+        self.assertEqual(caught_up, expected)
+
+    def test_six_period_buffer_advances_without_waiting_for_request(self):
+        boundary = 1736960400
+        value = snapshot(reference=boundary - 19)
+        controller = Controller()
+        controller.step(0, response(value))
+        frames = []
+        for hours in range(7):
+            instant = 16000 + hours * 3600000
+            frame, _ = controller.step(instant % (1 << 29))
+            frames.append(frame)
+        self.assertEqual(len({bytes(frame) for frame in frames[:6]}), 6)
+        self.assertIn(1, frames[6][7 * WIDTH:12 * WIDTH])
+        self.assertNotIn(1, frames[5][7 * WIDTH:12 * WIDTH])
+
+    def test_local_midnight_year_rollover_and_dst_period_labels(self):
+        def weather_at(now, starts):
+            value = snapshot(reference=now - 19)
+            value['weather']['periods'] = [
+                dict(startAt=start, endAt=start + 3600,
+                     temperature=10 + index, precipitation=20 + index)
+                for index, start in enumerate(starts)
+            ]
+            value['weather']['expiresAt'] = starts[-1] + 3600
+            controller = Controller()
+            controller.step(0, response(value))
+            return controller.step(16000)[0]
+
+        # Exact date-band pixels prove the Eastern calendar crosses the year.
+        before = weather_at(1735707599, [1735707600 + i * 3600 for i in range(6)])
+        after = weather_at(1735707600, [1735707600 + i * 3600 for i in range(6)])
+        self.assertEqual(
+            [hashlib.sha256(frame[:5 * WIDTH]).hexdigest() for frame in (before, after)],
+            ['00c110a702bf2daca94a16839044311c99111eb27d280f729e542daea4bfdae0',
+             '1de5b73decf5ce680a593167646250751b380b127e9ce88cc900ed7d08aabc42'])
+
+        # Exact label pixels prove spring skips 2 AM. Fall has two distinct UTC
+        # periods both honestly labelled 1 AM; their values remain distinct.
+        spring = weather_at(1741503600, [1741503600 + i * 3600 for i in range(6)])
+        fall = weather_at(1762059600, [1762059600 + i * 3600 for i in range(6)])
+
+        def column(frame, left, top, bottom, width=21):
+            return b''.join(bytes(frame[y * WIDTH + left:y * WIDTH + left + width])
+                            for y in range(top, bottom))
+
+        spring_labels = column(spring, 0, 14, 19) + column(spring, 22, 14, 19)
+        self.assertEqual(hashlib.sha256(spring_labels).hexdigest(),
+                         'e488c77b0c95c2d51a91c5e6c300cb22ea1e0e660c86576b4e493b155c0dab41')
+        self.assertEqual(column(fall, 0, 14, 19),
+                         column(fall, 22, 14, 19))
+        self.assertNotEqual(column(fall, 0, 20, 25),
+                            column(fall, 22, 20, 25))
+
+    def test_blocking_request_catches_up_minute_date_and_weather_period(self):
+        # 2025-01-01 04:59:40 UTC is Dec 31, 11:59 PM Eastern. A failed
+        # request returns after local midnight and the next forecast boundary.
+        reference = 1735707575
+        value = snapshot(reference=reference)
+        first_period = 1735707600
+        value['weather']['periods'] = [
+            dict(startAt=first_period + i * 3600,
+                 endAt=first_period + (i + 1) * 3600,
+                 temperature=10 + i, precipitation=20 + i)
+            for i in range(6)
+        ]
+        value['weather']['expiresAt'] = value['weather']['periods'][-1]['endAt']
+        blocked = Controller()
+        blocked.step(0, response(value))
+        blocked.step(30000)  # poll starts on Green-B
+        caught_up, _ = blocked.step(64000, {'failure': 'timeout'})
+
+        comparison = Controller()
+        comparison.step(0, response(value))
+        expected, _ = comparison.step(64000)
+        self.assertEqual(caught_up, expected)
+        self.assertEqual(hashlib.sha256(caught_up).hexdigest(),
+                         'd37a8d4cd7e21c699edc25e7e43efe673466ddd7a1521a96b1ba3c1a8cb73952')
+        self.assertEqual(blocked.next_fetch_in_ms, 30000)
+
+    def test_cold_boot_and_failed_recovery_never_fabricate_time(self):
+        controller = Controller()
+        starting, action = controller.step(0)
+        self.assertEqual(action, 'fetch')
+        after_timeout, action = controller.step(120000, {'failure': 'timeout'})
+        self.assertEqual(after_timeout, starting)
+        self.assertIsNone(action)
+        self.assertFalse(controller.accepted)
+        self.assertEqual(controller.step(150000)[1], 'fetch')
+        synchronized, _ = controller.step(151000, response(snapshot()))
+        self.assertTrue(controller.accepted)
+        self.assertNotEqual(synchronized, starting)
+        recovered_weather, _ = controller.step(167000)
+        fresh = Controller()
+        fresh.step(0, response(snapshot()))
+        expected_weather, _ = fresh.step(16000)
+        self.assertEqual(recovered_weather, expected_weather)
+
+    def test_accepted_weather_only_failure_does_not_renew_transit(self):
+        value = snapshot(count=1)
+        reference = value['clock']['referenceAt']
+        value['services']['green_b_inbound']['departures'][0].update(
+            departureAt=reference + 300, validUntil=reference + 20)
+        controller = Controller()
+        original, _ = controller.step(0, response(value))
+
+        weather_failed = copy.deepcopy(value)
+        weather_failed['clock']['referenceAt'] = reference + 10
+        weather_failed['weather'].update(
+            state='unavailable', checkedAt=reference + 10,
+            expiresAt=reference + 10, periods=[])
+        weather_failed['weather'].pop('sourceUpdatedAt')
+        accepted, _ = controller.step(7000, response(weather_failed))
+        self.assertTrue(controller.accepted)
+        self.assertEqual(accepted[:8 * WIDTH], original[:8 * WIDTH])
+
+        # The original transit validUntil still controls aging even though a
+        # newer snapshot successfully supplied a weather-only failure state.
+        no_weather, _ = controller.step(16000)
+        self.assertIn(1, no_weather[7 * WIDTH:12 * WIDTH])
+        old, _ = controller.step(24000)
+        self.assertIn(5, old[24 * WIDTH:32 * WIDTH])
+
+    def test_weather_failure_ages_independently_from_transit(self):
+        value = snapshot(count=1)
+        reference = value['clock']['referenceAt']
+        value['services']['green_b_inbound']['departures'][0].update(
+            departureAt=reference + 5000, validUntil=reference + 4900)
+        value['weather']['checkedAt'] = reference - 3580
+        value['weather']['sourceUpdatedAt'] = value['weather']['checkedAt']
+        value['weather']['expiresAt'] = reference + 3610
+        controller = Controller()
+        transit, _ = controller.step(0, response(value))
+        controller.step(30000)
+        controller.step(31000, {'failure': 'timeout'})
+        stale_weather, _ = controller.step(40000)
+        self.assertIn(5, stale_weather[7 * WIDTH:12 * WIDTH])
+        green, _ = controller.step(48000)
+        self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
+        self.assertNotIn(5, green[24 * WIDTH:32 * WIDTH])
+
+        expired_weather, _ = controller.step(3640000)
+        self.assertIn(1, expired_weather[7 * WIDTH:12 * WIDTH])
+        still_transit, _ = controller.step(3648000)
+        self.assertEqual(still_transit[:8 * WIDTH], transit[:8 * WIDTH])
+        self.assertNotIn(5, still_transit[24 * WIDTH:32 * WIDTH])
+
     def test_outbound_is_valid_but_never_displayed(self):
         value = snapshot()
         value['services']['green_b_outbound'] = copy.deepcopy(
