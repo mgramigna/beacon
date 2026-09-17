@@ -25,7 +25,14 @@ for (const [state, layer, count] of [
   );
 }
 
-for (const state of ["available", "stale", "partial", "unavailable"] as const) {
+for (const state of [
+  "available",
+  "stale",
+  "partial",
+  "unavailable",
+  "extreme",
+  "time-boundary",
+] as const) {
   it.effect(`keeps the server-encoded ${state} firmware fixture inside the strict contract`, () =>
     Effect.gen(function* () {
       const url = new URL(`../fixtures/snapshot-weather-${state}.json`, import.meta.url);
@@ -34,7 +41,8 @@ for (const state of ["available", "stale", "partial", "unavailable"] as const) {
         onExcessProperty: "error",
       });
       const serverEncoded = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(snapshot);
-      expect(snapshot.weather.state).toBe(state);
+      if (state !== "extreme" && state !== "time-boundary")
+        expect(snapshot.weather.state).toBe(state);
       expect(JSON.parse(json)).toEqual(JSON.parse(serverEncoded));
       expect(new TextEncoder().encode(serverEncoded).byteLength).toBeLessThanOrEqual(4096);
     }),

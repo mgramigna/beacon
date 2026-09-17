@@ -71,7 +71,7 @@ Use your configured port if different from 3000. Both documentation routes are i
 
 `weather` is always present and independent of `services`. Its `state` is `available`, `stale`, `partial`, or `unavailable`; provider identity is always `nws`; units are explicitly `fahrenheit` and `percent`. `checkedAt`, optional `sourceUpdatedAt`, and exclusive `expiresAt` are integer Unix seconds. Absence of `sourceUpdatedAt` means unknown. `periods` contains at most six consecutive UTC-hour ranges (`startAt` inclusive, `endAt` exclusive), integer Fahrenheit `temperature`, and integer 0–100 `precipitation` or `null` when unknown (never interpret null as zero). Unavailable weather has no periods but preserves clock and transit. Unknown keys, vocabulary, units, fractional/out-of-range values, non-hour boundaries, gaps, and overlong arrays are rejected rather than ignored or truncated.
 
-Representative server-encoded responses for all four weather states live in [`fixtures/`](./fixtures/) for later firmware tests. The complete encoded UTF-8 response remains limited to 4,096 bytes.
+Representative server-encoded responses for all weather states, extreme values, and a time boundary live in [`fixtures/`](./fixtures/) for later firmware tests. The complete encoded UTF-8 response remains limited to 4,096 bytes. See the auditable [API acceptance and firmware handoff](./acceptance.md) for requirement-to-test coverage and release policy.
 
 ## Troubleshooting
 

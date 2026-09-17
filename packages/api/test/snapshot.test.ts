@@ -8,6 +8,7 @@ import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { Departure, ServiceOutcome, ServiceOutcomes, Snapshot } from "../src/schema.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
+import { Weather } from "../src/weather.ts";
 import { NormalizedOutcomesFixture } from "./helpers/normalized-outcomes.ts";
 import { makeWebHandler } from "../src/web.ts";
 
@@ -79,7 +80,8 @@ const headers = { authorization: `Bearer ${key}` };
 for (const [name, instant, offset] of [
   ["winter", winter, -18000],
   ["summer", summer, -14400],
-  ["DST transition", 1899356398, -14400], // 2030-03-10T06:59:58Z
+  ["spring DST transition", 1899356398, -14400], // preparation crosses 2030-03-10T07:00:00Z
+  ["fall DST transition", 1919915998, -18000], // preparation crosses 2030-11-03T06:00:00Z
 ] as const) {
   it.effect(`reads ${name} Boston time after preparation, with integer seconds`, () =>
     Effect.gen(function* () {
@@ -259,7 +261,7 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
   ),
 );
 
-it.effect("maximum permitted combined payload stays within the firmware budget", () =>
+it.effect("maximum permitted combined payload passes the application encoder within budget", () =>
   Effect.gen(function* () {
     const minimum = -8_640_000_000_000;
     const maximalDeparture = {
@@ -282,33 +284,56 @@ it.effect("maximum permitted combined payload stays within the firmware budget",
       ] as const,
       departures: Array.from({ length: 3 }, () => maximalDeparture),
     };
-    const maximal = {
-      version: 1,
-      clock: { referenceAt: minimum, utcOffsetSeconds: -86400 },
-      services: {
-        green_b_inbound: maximalOutcome,
-        green_b_outbound: maximalOutcome,
-        "65_inbound": maximalOutcome,
-      },
-      weather: {
-        state: "available",
-        provider: "nws",
-        units: { temperature: "fahrenheit", precipitation: "percent" },
-        checkedAt: minimum,
-        sourceUpdatedAt: minimum,
-        expiresAt: minimum + 21_600,
-        periods: Array.from({ length: 6 }, (_, index) => ({
-          startAt: minimum + index * 3600,
-          endAt: minimum + (index + 1) * 3600,
-          temperature: -200,
-          precipitation: null,
-        })),
-      },
+    const maximalServices = {
+      green_b_inbound: maximalOutcome,
+      green_b_outbound: maximalOutcome,
+      "65_inbound": maximalOutcome,
     };
-    const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(
-      yield* Schema.decodeUnknownEffect(Snapshot)(maximal, { onExcessProperty: "error" }),
+    const maximum = 8_640_000_000_000;
+    const weatherStart = maximum - 21_600;
+    const maximalWeather = {
+      state: "available" as const,
+      provider: "nws" as const,
+      units: { temperature: "fahrenheit" as const, precipitation: "percent" as const },
+      checkedAt: minimum,
+      sourceUpdatedAt: minimum,
+      expiresAt: maximum,
+      periods: Array.from({ length: 6 }, (_, index) => ({
+        startAt: weatherStart + index * 3600,
+        endAt: weatherStart + (index + 1) * 3600,
+        temperature: -200,
+        precipitation: null,
+      })),
+    };
+    const maximalWeatherLayer = Layer.succeed(Weather.Service, {
+      prepare: () => Effect.succeed({ select: () => maximalWeather }),
+    });
+    const maximalHandlers = SnapshotHandlersLive.pipe(
+      Layer.provide(SnapshotApplication.layerWithWeather),
+      Layer.provide(NormalizedOutcomesFixture.testLayer(maximalServices)),
+      Layer.provide(maximalWeatherLayer),
+      Layer.provide(auth),
     );
+    const maximalClient = HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
+      Effect.provide([
+        maximalHandlers,
+        auth,
+        HttpServer.layerServices,
+        HttpApiMiddleware.layerClient(DeviceAuth.Service, ({ request, next }) =>
+          next(HttpClientRequest.setHeader(request, "authorization", `Bearer ${key}`)),
+        ),
+      ]),
+    );
+
+    yield* TestClock.setTime(winter * 1000);
+    const api = yield* maximalClient;
+    const response = yield* api.snapshot.get({ responseMode: "response-only" });
+    const encoded = yield* response.text;
+    expect(response.status).toBe(200);
     expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(4096);
+    expect(
+      (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))(encoded)).weather,
+    ).toEqual(maximalWeather);
   }),
 );
 

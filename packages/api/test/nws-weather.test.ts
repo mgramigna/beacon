@@ -41,10 +41,9 @@ const forecast = (
     },
   };
 };
-type ResponseBody = ReturnType<typeof points> | ReturnType<typeof forecast>;
-const response = (
+const response = <Body>(
   request: Parameters<Transport>[0],
-  body: ResponseBody,
+  body: Body,
   headers: Record<string, string> = {},
 ) =>
   HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status: 200, headers }));
@@ -93,7 +92,136 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
     expect(requests).toHaveLength(3);
     expect(refreshed.checkedAt).toBe(start + 1800);
     expect(refreshed.sourceUpdatedAt).toBe(start - 600);
+
+    yield* TestClock.adjust("30 minutes");
+    const refreshedAgain = (yield* weather.prepare()).select(start + 3600);
+    expect(requests).toHaveLength(4);
+    expect(refreshedAgain.checkedAt).toBe(start + 3600);
+    expect(refreshedAgain.sourceUpdatedAt).toBe(start - 600);
   }).pipe(Effect.provide(setup(transport)));
+});
+
+it.effect("uses exact stale and expiry boundaries and exhausts forecast periods", () => {
+  const transport: Transport = (request, url) =>
+    Effect.succeed(response(request, url.href === pointUrl ? points() : forecast()));
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const prepared = yield* weather.prepare();
+
+    expect(prepared.select(start + 3599).state).toBe("available");
+    expect(prepared.select(start + 3600).state).toBe("stale");
+    expect(prepared.select(start + 6 * 3600 - 1).state).toBe("stale");
+    expect(prepared.select(start + 6 * 3600).state).toBe("unavailable");
+  }).pipe(Effect.provide(setup(transport)));
+});
+
+for (const [name, transition] of [
+  ["spring DST", Date.parse("2030-03-10T07:00:00Z") / 1000],
+  ["fall DST", Date.parse("2030-11-03T06:00:00Z") / 1000],
+] as const) {
+  it.effect(`keeps UTC forecast periods ordered across ${name}`, () => {
+    const body = forecast({ at: transition });
+    const transport: Transport = (request, url) =>
+      Effect.succeed(response(request, url.href === pointUrl ? points() : body));
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(transition * 1000);
+      const weather = yield* Weather.Service;
+      const selected = (yield* weather.prepare()).select(transition);
+      expect(selected.periods).toHaveLength(6);
+      for (const [index, item] of selected.periods.entries()) {
+        expect(item.startAt).toBe(transition + index * 3600);
+        expect(item.endAt).toBe(item.startAt + 3600);
+      }
+    }).pipe(Effect.provide(setup(transport)));
+  });
+}
+
+it.effect("honors provider cache guidance beyond the nominal refresh", () => {
+  let forecastCalls = 0;
+  const transport: Transport = (request, url) => {
+    if (url.href === pointUrl) return Effect.succeed(response(request, points()));
+    forecastCalls++;
+    return Effect.succeed(response(request, forecast(), { "cache-control": "max-age=3600" }));
+  };
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    yield* weather.prepare();
+    yield* TestClock.adjust("30 minutes");
+    yield* weather.prepare();
+    expect(forecastCalls).toBe(1);
+    yield* TestClock.adjust("30 minutes");
+    yield* weather.prepare();
+    expect(forecastCalls).toBe(2);
+  }).pipe(Effect.provide(setup(transport)));
+});
+
+it.effect("becomes unavailable exactly when forecast periods are exhausted", () => {
+  const shortForecast = forecast();
+  shortForecast.properties.periods = shortForecast.properties.periods.slice(0, 2);
+  const transport: Transport = (request, url) =>
+    Effect.succeed(response(request, url.href === pointUrl ? points() : shortForecast));
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const prepared = yield* weather.prepare();
+    expect(prepared.select(start + 3600).periods).toHaveLength(1);
+    expect(prepared.select(start + 3600).state).toBe("stale");
+    expect(prepared.select(start + 2 * 3600).state).toBe("unavailable");
+    expect(prepared.select(start + 2 * 3600).periods).toEqual([]);
+  }).pipe(Effect.provide(setup(transport)));
+});
+
+it.effect("rejects missing, gapped, and malformed forecast temporal data", () => {
+  const valid = forecast();
+  const second = valid.properties.periods[1];
+  if (second === undefined) throw new Error("forecast fixture requires a second period");
+  const malformedBodies: ReadonlyArray<unknown> = [
+    { properties: { updateTime: valid.properties.updateTime } },
+    {
+      properties: {
+        ...valid.properties,
+        periods: [
+          valid.properties.periods[0],
+          {
+            ...second,
+            startTime: new Date((start + 2 * 3600) * 1000).toISOString(),
+            endTime: new Date((start + 3 * 3600) * 1000).toISOString(),
+          },
+          ...valid.properties.periods.slice(2),
+        ],
+      },
+    },
+    {
+      properties: {
+        ...valid.properties,
+        periods: valid.properties.periods.map((period, index) =>
+          index === 0 ? { ...period, startTime: "2030-02-30T12:00:00Z" } : period,
+        ),
+      },
+    },
+    { ...valid, properties: { ...valid.properties, updateTime: "not-an-instant" } },
+  ];
+
+  return Effect.gen(function* () {
+    for (const body of malformedBodies) {
+      let forecastCalls = 0;
+      const transport: Transport = (request, url) => {
+        if (url.href === pointUrl) return Effect.succeed(response(request, points()));
+        forecastCalls++;
+        return Effect.succeed(response(request, body));
+      };
+      const outcome = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(start * 1000);
+        const weather = yield* Weather.Service;
+        return (yield* weather.prepare()).select(start);
+      }).pipe(Effect.provide(setup(transport)));
+      expect(outcome.state).toBe("unavailable");
+      expect(outcome.periods).toEqual([]);
+      expect(forecastCalls).toBe(1);
+    }
+  });
 });
 
 it.effect("retains malformed refreshes, preserves null, then becomes stale and unavailable", () => {
@@ -170,16 +298,55 @@ it.effect("recovers after failure and periodically rediscovers a changed mapping
   }).pipe(Effect.provide(setup(transport)));
 });
 
-it.effect("bounds a hung whole acquisition at eight seconds", () => {
-  const transport: Transport = () => Effect.never;
+it.effect("bounds hung discovery and hung forecast separately at eight seconds", () =>
+  Effect.gen(function* () {
+    for (const hung of ["discovery", "forecast"] as const) {
+      const urls: string[] = [];
+      const transport: Transport = (request, url) => {
+        urls.push(url.href);
+        if (hung === "discovery" || url.href === hourlyUrl) return Effect.never;
+        return Effect.succeed(response(request, points()));
+      };
+      const outcome = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(start * 1000);
+        const weather = yield* Weather.Service;
+        const fiber = yield* Effect.forkChild(weather.prepare());
+        yield* TestClock.adjust("8 seconds");
+        return (yield* Fiber.join(fiber)).select(start + 8);
+      }).pipe(Effect.provide(setup(transport)));
+      expect(outcome.state).toBe("unavailable");
+      expect(outcome.periods).toEqual([]);
+      expect(urls).toEqual(hung === "discovery" ? [pointUrl] : [pointUrl, hourlyUrl]);
+    }
+  }),
+);
+
+it.effect("exhausts transient retries, observes cooldown, and recovers", () => {
+  let failing = true;
+  let forecastCalls = 0;
+  const transport: Transport = (request, url) => {
+    if (url.href === pointUrl) return Effect.succeed(response(request, points()));
+    forecastCalls++;
+    return failing
+      ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })))
+      : Effect.succeed(response(request, forecast()));
+  };
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
-    const fiber = yield* Effect.forkChild(weather.prepare());
-    yield* TestClock.adjust("8 seconds");
-    const outcome = (yield* Fiber.join(fiber)).select(start + 8);
-    expect(outcome.state).toBe("unavailable");
-    expect(outcome.periods).toEqual([]);
+    const exhausted = yield* Effect.forkChild(weather.prepare());
+    yield* TestClock.adjust("2 seconds");
+    expect((yield* Fiber.join(exhausted)).select(start + 2).state).toBe("unavailable");
+    expect(forecastCalls).toBe(3);
+
+    failing = false;
+    expect((yield* weather.prepare()).select(start + 2).state).toBe("unavailable");
+    expect(forecastCalls).toBe(3);
+    yield* TestClock.adjust("28 seconds");
+    const recovered = (yield* weather.prepare()).select(start + 30);
+    expect(recovered.state).toBe("available");
+    expect(recovered.checkedAt).toBe(start + 30);
+    expect(forecastCalls).toBe(4);
   }).pipe(Effect.provide(setup(transport)));
 });
 
@@ -195,11 +362,7 @@ it.effect("rejects unsafe configuration before making a provider request", () =>
     userAgent: "Beacon",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))));
   return Effect.gen(function* () {
-    const exit = yield* Effect.exit(
-      Effect.gen(function* () {
-        yield* Weather.Service;
-      }).pipe(Effect.provide(invalid)),
-    );
+    const exit = yield* Effect.exit(Weather.Service.pipe(Effect.provide(invalid)));
     expect(exit._tag).toBe("Failure");
     expect(calls).toBe(0);
   });

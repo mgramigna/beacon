@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { ConfigProvider, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import {
   HttpClient,
@@ -193,6 +193,28 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
     for (const outcome of Object.values(first.services)) expect(outcome.state).toBe("available");
     yield* api.snapshot.get();
     expect(weatherCalls).toBe(2);
+  });
+});
+
+it.effect("bounds a cold hung weather acquisition without losing transit or clock", () => {
+  const hungTransport: Transport = () => Effect.never;
+  const hungWeather = Weather.layerWithOptions({
+    latitude: 42.1,
+    longitude: -71.2,
+    userAgent: "Beacon acceptance (test@example.com)",
+  }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(hungTransport))));
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(referenceAt * 1000);
+    const upstream = countingFixture();
+    const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, hungWeather);
+    const pending = yield* Effect.forkChild(api.snapshot.get());
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("8 seconds");
+    const body = yield* Fiber.join(pending);
+    expect(body.clock).toEqual({ referenceAt: referenceAt + 8, utcOffsetSeconds: -18000 });
+    expect(body.weather.state).toBe("unavailable");
+    expect(body.weather.periods).toEqual([]);
+    for (const outcome of Object.values(body.services)) expect(outcome.state).toBe("available");
   });
 });
 
