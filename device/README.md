@@ -1,12 +1,12 @@
 # Beacon device application
 
-Production boot uses `code.py`, `beacon_app.py`, and `beacon_network.py`. It initializes the proven 64×32 two-bit framebuffer, displays `STARTING`, then makes an authenticated production snapshot request. The hardware-independent controller validates all three Services before alternating Green-B inbound and route 65 inbound every eight seconds. Green-B outbound is accepted but not displayed. Invalid settings and HTTP 401/403 responses show amber `CHECK SETTINGS` guidance and retry every ten minutes; corrected Wi-Fi or API credentials are read again and recover without a reboot. Other failed initial requests retain `STARTING` until recovery.
+Production boot uses `code.py`, `beacon_app.py`, and `beacon_network.py`. It initializes the proven 64×32 two-bit framebuffer, displays `STARTING`, then makes an authenticated production snapshot request. The hardware-independent controller strictly validates the combined transit, clock, and weather contract before rotating Green-B inbound, route 65 inbound, and clock/weather screens every eight seconds. Green-B outbound is accepted but not displayed. Successful refreshes preserve the current rotation. Invalid settings and HTTP 401/403 responses show amber `CHECK SETTINGS` guidance and retry every ten minutes; corrected Wi-Fi or API credentials are read again and recover without a reboot. Other failed initial requests retain `STARTING` until recovery.
 
 Accepted snapshots anchor time to `referenceAt + 3` seconds at validated receipt. Countdown and Service-cycle time then advance from CircuitPython's wrap-safe monotonic ticks without using the board RTC. Passed rows disappear at their departure instant, including after a blocking request returns. Exhausting an available Service leaves its header and blank rows and requests an immediate replacement when no failure wait is active; otherwise accepted state polls every 30 seconds. Regressing snapshot clocks and clocks more than 60 seconds ahead of the extrapolated anchor are rejected without replacing or re-anchoring the accepted display. When retained evidence expires before its Departure, that Service immediately replaces its bottom row with amber `OLD DATA`; rows continue to depart, and the Service becomes a red full-screen `OFFLINE` state after a two-minute grace period. Failed requests never refresh this retained evidence. A newly accepted snapshot resets aging independently for each Service.
 
 Transient failures retry after 30, 60, 120, 240, then at most 300 seconds, with deterministic 0–3 second jitter below the ceiling. A valid response resets that sequence. HTTP 429 uses a valid decimal `Retry-After` as a minimum (even above five minutes), otherwise waits at least 60 seconds, and never shortens the current backoff. Redirects are never followed. No historical measurement probes run at boot.
 
-The selected three-row layout uses a compact 3×5 font, green `GREEN B` or yellow `BUS 65` with `IN` in the header, minutes left, Eastern absolute time right (`A`/`P`), and two-pixel left source bars. Blue means predicted or estimated; amber means Scheduled fallback, not guaranteed operation. Eastern formatting uses modern US DST rules (2007 onward), separately for each Departure instant.
+The transit layout uses a compact 3×5 font, green `GREEN B` or yellow `BUS 65` with `IN` in the header, minutes left, Eastern absolute time right (`A`/`P`), and two-pixel left source bars. Blue means predicted or estimated; amber means Scheduled fallback, not guaranteed operation. The weather layout shows the local weekday/month/day and minute-level time, identifies NWS, and gives up to three future full-hour columns with Fahrenheit temperature and precipitation probability. `PART`, `STALE`, `NO WEATHER`, and `?%` distinguish incomplete, aging, unavailable, and unknown data without inventing values. Eastern formatting uses modern US DST rules (2007 onward), evaluated separately for each displayed instant.
 
 ## Pinned platform
 
@@ -32,7 +32,16 @@ Run the standalone gate from the repository root:
 python3 device/check.py
 ```
 
-It checks production Python syntax, statically resolves CircuitPython imports, runs the complete-frame controller tests, and rejects committed local settings or recognizable credential assignments. It does not import hardware modules on the host.
+It checks production Python syntax, statically resolves CircuitPython imports, runs the complete-frame controller tests, verifies the checked-in weather preview is current, and rejects committed local settings or recognizable credential assignments. It does not import hardware modules on the host.
+
+Generate or inspect the deterministic fixture-driven release preview without hardware:
+
+```sh
+python3 device/preview.py
+open device/weather-preview.svg
+```
+
+The preview uses the API-owned fresh, partial, stale, unavailable, extreme, and time-boundary fixtures. Regenerate it whenever framebuffer rendering changes.
 
 ## Deploy over USB
 
@@ -48,7 +57,7 @@ Deployment refuses an absent/non-CircuitPython/unwritable volume and insufficien
 Deployment now makes an authenticated production request; obtain owner authorization before deploying. Keep existing board settings in place (deployment preserves them).
 
 1. Attach a serial monitor, deploy, and press Reset once. Expect `BEACON_STATE STARTING`, then recurring `BEACON_FETCH ACCEPTED state accepted elapsed_ms … next_ms 30000` and `BEACON_MEMORY free …` about every 30 seconds. Rejected requests safely report only their state, elapsed time, and next delay; diagnostics never include settings, authorization, exception text, or response bodies.
-2. Verify `GREEN B` and `BUS 65` alternate about every eight seconds. Each screen should show `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. Confirm countdowns change smoothly across network polls and that no row remains after its displayed clock time. A valid empty/unavailable outcome instead displays an honest message. If an old-data fixture is available, confirm the amber `OLD DATA` banner is distinct from blue prediction bars and the eventual red `OFFLINE` state; production may remain continuously fresh and never naturally show these states.
+2. Verify `GREEN B`, `BUS 65`, and clock/weather rotate about every eight seconds. Transit screens should show `IN`, up to three rows, left minutes, right clock times, and blue/amber left bars. The weather screen should show local date/time, NWS, and up to three hourly temperature/precipitation columns. Confirm countdowns and the clock change smoothly across network polls and that no row remains after its displayed instant. Valid empty/unavailable outcomes must display honest transit or weather messages. If old-data fixtures are available, confirm amber `OLD DATA`/`STALE` indications are distinct from blue values and eventual red `OFFLINE`/`NO WEATHER` states; production may remain continuously fresh and never naturally show these states.
 3. From approximately 5–15 feet and again in evening lighting, report text legibility, whether blue and amber bars are distinct, whether green and bus yellow are distinct, brightness comfort, cadence comfort, and any clipped/overlapping text. A photograph is useful; exclude credentials from the frame.
 4. Observe for at least two minutes, then cold boot and confirm another accepted fetch. Report flicker, random pixels, resets, unusual noise, and heating. Disconnect panel AC immediately if any electrical or thermal concern appears.
 5. Share only the fixed `BEACON_*` diagnostics above, never settings or credentials. Record results in `bring-up-log.md`.

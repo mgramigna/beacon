@@ -109,7 +109,7 @@ def _snapshot(outcome):
     if not isinstance(body, (bytes, bytearray)) or len(body) != length:
         raise ValueError('Invalid body length')
     snapshot = json.loads(body.decode('utf-8'))
-    _shape(snapshot, ('version', 'clock', 'services'))
+    _shape(snapshot, ('version', 'clock', 'services', 'weather'))
     _integer(snapshot['version'], 1, 1)
     clock = snapshot['clock']
     _shape(clock, ('referenceAt', 'utcOffsetSeconds'))
@@ -138,12 +138,54 @@ def _snapshot(outcome):
             if not departure['validatedAt'] <= clock['referenceAt'] < departure['validUntil']:
                 raise ValueError('Ineligible source')
             previous = departure['departureAt']
+
+    weather = snapshot['weather']
+    if not isinstance(weather, dict):
+        raise ValueError('Invalid weather')
+    required = {'state', 'provider', 'units', 'checkedAt', 'expiresAt', 'periods'}
+    if set(weather) not in (required, required | {'sourceUpdatedAt'}):
+        raise ValueError('Invalid weather shape')
+    if weather['state'] not in ('available', 'stale', 'partial', 'unavailable'):
+        raise ValueError('Invalid weather state')
+    if weather['provider'] != 'nws':
+        raise ValueError('Invalid weather provider')
+    _shape(weather['units'], ('temperature', 'precipitation'))
+    if weather['units'] != {'temperature': 'fahrenheit', 'precipitation': 'percent'}:
+        raise ValueError('Invalid weather units')
+    _integer(weather['checkedAt'])
+    _integer(weather['expiresAt'])
+    if weather['checkedAt'] > clock['referenceAt']:
+        raise ValueError('Future weather check')
+    if 'sourceUpdatedAt' in weather:
+        _integer(weather['sourceUpdatedAt'])
+        if weather['sourceUpdatedAt'] > weather['checkedAt']:
+            raise ValueError('Future weather source')
+    periods = weather['periods']
+    if (not isinstance(periods, list) or len(periods) > 6
+            or (weather['state'] == 'unavailable') != (len(periods) == 0)):
+        raise ValueError('Invalid weather periods')
+    if weather['state'] != 'unavailable' and weather['expiresAt'] <= clock['referenceAt']:
+        raise ValueError('Expired weather')
+    previous_end = None
+    for period in periods:
+        _shape(period, ('startAt', 'endAt', 'temperature', 'precipitation'))
+        _integer(period['startAt'])
+        _integer(period['endAt'])
+        _integer(period['temperature'], -200, 200)
+        precipitation = period['precipitation']
+        if precipitation is not None:
+            _integer(precipitation, 0, 100)
+        if (period['startAt'] % 3600 or period['endAt'] != period['startAt'] + 3600
+                or period['endAt'] <= clock['referenceAt']
+                or (previous_end is not None and period['startAt'] != previous_end)):
+            raise ValueError('Invalid weather period')
+        previous_end = period['endAt']
     return snapshot
 
 
 # Compact 3x5 glyphs leave three equal eight-pixel rows below the header.
 SMALL = dict(zip(
-    '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ :',
+    '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ :-%?',
     ((7,5,5,5,7),(2,6,2,2,7),(7,1,7,4,7),(7,1,7,1,7),(5,5,7,1,1),
      (7,4,7,1,7),(7,4,7,5,7),(7,1,2,2,2),(7,5,7,5,7),(7,5,7,1,7),
      (2,5,7,5,5),(6,5,6,5,6),(7,4,4,4,7),(6,5,5,5,6),(7,4,6,4,7),
@@ -151,7 +193,8 @@ SMALL = dict(zip(
      (5,5,6,5,5),(4,4,4,4,7),(5,7,7,5,5),(5,7,7,7,5),(7,5,5,5,7),
      (7,5,7,4,4),(7,5,5,7,1),(6,5,6,5,5),(7,4,7,1,7),(7,2,2,2,2),
      (5,5,5,5,7),(5,5,5,5,2),(5,5,7,7,5),(5,5,2,5,5),(5,5,2,2,2),
-     (7,1,2,4,7),(0,0,0,0,0),(0,2,0,2,0))))
+     (7,1,2,4,7),(0,0,0,0,0),(0,2,0,2,0),(0,0,7,0,0),
+     (5,1,2,4,5),(6,1,2,0,2))))
 
 
 def _small(pixels, text, x, y, color):
@@ -172,8 +215,9 @@ def _days(year, month, day):
     return era * 146097 + y * 365 + y // 4 - y // 100 + (153*m+2)//5 + day - 1 - 719468
 
 
-def _local_time(seconds):
-    # Current US rules (2007 onward), evaluated at each departure, not referenceAt.
+def _local_seconds(seconds):
+    # Current US rules (2007 onward), evaluated per instant rather than reusing
+    # the snapshot's one-instant UTC offset across a DST transition.
     day = seconds // 86400
     year = 1970 + day * 400 // 146097
     while _days(year + 1, 1, 1) <= day:
@@ -184,15 +228,37 @@ def _local_time(seconds):
     november = _days(year, 11, 1)
     start = (march + (6 - (march + 3) % 7) % 7 + 7) * 86400 + 7 * 3600
     end = (november + (6 - (november + 3) % 7) % 7) * 86400 + 6 * 3600
-    local = seconds + (-14400 if start <= seconds < end else -18000)
+    return seconds + (-14400 if start <= seconds < end else -18000)
+
+
+def _local_time(seconds):
+    local = _local_seconds(seconds)
     hour = (local // 3600) % 24
     return '%d:%02d%s' % (hour % 12 or 12, local // 60 % 60, 'A' if hour < 12 else 'P')
+
+
+def _local_date(seconds):
+    day = _local_seconds(seconds) // 86400
+    year = 1970 + day * 400 // 146097
+    while _days(year + 1, 1, 1) <= day:
+        year += 1
+    while _days(year, 1, 1) > day:
+        year -= 1
+    month = 1
+    while month < 12 and _days(year, month + 1, 1) <= day:
+        month += 1
+    date = day - _days(year, month, 1) + 1
+    weekday = ('THU', 'FRI', 'SAT', 'SUN', 'MON', 'TUE', 'WED')[day % 7]
+    name = ('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+            'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC')[month - 1]
+    return '%s %s %d' % (weekday, name, date)
 
 
 DISPLAY_SERVICES = (
     ('green_b_inbound', 'GREEN B', GREEN),
     ('65_inbound', 'BUS 65', BUS_YELLOW),
 )
+DISPLAY_SCREEN_COUNT = 3
 CYCLE_MS = 8000
 POLL_MS = 30000
 TRANSIENT_BACKOFF_MS = (30000, 60000, 120000, 240000, 300000)
@@ -232,6 +298,46 @@ def _offline_frame():
 
 def _configuration_frame():
     return _message_frame(('CHECK', 'SETTINGS'), AMBER)
+
+
+def _centered_small(pixels, text, left, width, y, color):
+    text_width = len(text) * 4 - 1
+    _small(pixels, text, left + (width - text_width) // 2, y, color)
+
+
+def _weather_frame(snapshot, now):
+    pixels = bytearray(WIDTH * HEIGHT)
+    date = _local_date(now)
+    _small(pixels, date, 0, 0, WHITE)
+    time = _local_time(now)
+    _small(pixels, time, WIDTH - (len(time) * 4 - 1), 0, WHITE)
+
+    weather = snapshot['weather']
+    periods = [period for period in weather['periods'] if period['startAt'] >= now][:3]
+    unavailable = (weather['state'] == 'unavailable'
+                   or now >= weather['expiresAt'] or not periods)
+    _small(pixels, 'NWS', 0, 7, BLUE)
+    if unavailable:
+        _small(pixels, 'NO WEATHER', 24, 7, RED)
+        return pixels
+    stale = weather['state'] == 'stale' or now >= weather['checkedAt'] + 3600
+    if stale:
+        _small(pixels, 'STALE', 44, 7, AMBER)
+    elif weather['state'] == 'partial':
+        _small(pixels, 'PART', 48, 7, AMBER)
+
+    for index, period in enumerate(periods):
+        left = index * 22
+        width = 20 if index == 2 else 21
+        local = _local_seconds(period['startAt'])
+        hour = (local // 3600) % 24
+        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
+        _centered_small(pixels, label, left, width, 14, WHITE)
+        _centered_small(pixels, '%dF' % period['temperature'], left, width, 20, WHITE)
+        precipitation = period['precipitation']
+        chance = '?%' if precipitation is None else '%d%%' % precipitation
+        _centered_small(pixels, chance, left, width, 27, BLUE)
+    return pixels
 
 
 def _service_frame(snapshot, service_index, now):
@@ -371,7 +477,10 @@ class Controller:
         now = self._current_seconds()
         render_key = (self._service_index, now)
         if render_key != self._render_key:
-            self._frame = _service_frame(self._snapshot, self._service_index, now)
+            if self._service_index < len(DISPLAY_SERVICES):
+                self._frame = _service_frame(self._snapshot, self._service_index, now)
+            else:
+                self._frame = _weather_frame(self._snapshot, now)
             self._render_key = render_key
         newly_exhausted = False
         for key, _label, _color in DISPLAY_SERVICES:
@@ -396,7 +505,7 @@ class Controller:
         if self._snapshot is not None:
             self._anchor_elapsed_ms += elapsed
             self._poll_elapsed_ms += elapsed
-            cycle_length = CYCLE_MS * len(DISPLAY_SERVICES)
+            cycle_length = CYCLE_MS * DISPLAY_SCREEN_COUNT
             self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
             self._service_index = self._cycle_elapsed_ms // CYCLE_MS
         if self._wait_remaining_ms is not None:

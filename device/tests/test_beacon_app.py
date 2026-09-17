@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 DEVICE_DIR = Path(__file__).resolve().parents[1]
+FIXTURE_DIR = DEVICE_DIR.parent / 'packages' / 'api' / 'fixtures'
 sys.path.insert(0, str(DEVICE_DIR))
 
 from beacon_app import HEIGHT, WIDTH, Controller  # noqa: E402
@@ -40,10 +41,22 @@ def snapshot(reference=1736956800, count=3):
                   for i, source in enumerate(('predicted', 'estimated', 'scheduled'))][:count]
     bus_departures = [dict(item, departureAt=item['departureAt'] + 120)
                       for item in departures]
+    periods = [dict(startAt=reference + 3600 - reference % 3600 + i * 3600,
+                    endAt=reference + 7200 - reference % 3600 + i * 3600,
+                    temperature=32 + i, precipitation=i * 10)
+               for i in range(6)]
     return dict(version=1, clock=dict(referenceAt=reference, utcOffsetSeconds=-18000),
                 services=dict(green_b_inbound=dict(state='available', reasons=[], departures=departures),
                               green_b_outbound=dict(state='empty', reasons=[], departures=[]),
-                              **{'65_inbound': dict(state='available', reasons=[], departures=bus_departures)}))
+                              **{'65_inbound': dict(state='available', reasons=[], departures=bus_departures)}),
+                weather=dict(state='available', provider='nws',
+                             units=dict(temperature='fahrenheit', precipitation='percent'),
+                             checkedAt=reference, sourceUpdatedAt=reference,
+                             expiresAt=periods[-1]['endAt'], periods=periods))
+
+
+def fixture(name):
+    return json.loads((FIXTURE_DIR / name).read_text())
 
 
 def response(value):
@@ -139,7 +152,7 @@ class ProductionTest(unittest.TestCase):
             self.assertEqual(hashlib.sha256(restored).hexdigest(), GOLDENS[2])
             self.assertEqual(controller.next_fetch_in_ms, 30000)
 
-    def test_two_service_cycle_and_tick_wrap(self):
+    def test_three_screen_cycle_and_tick_wrap(self):
         controller = Controller()
         accepted_at = (1 << 29) - 4000
         green, _ = controller.step(accepted_at, response(snapshot()))
@@ -147,9 +160,11 @@ class ProductionTest(unittest.TestCase):
 
         before_cycle, _ = controller.step((accepted_at + 7999) % (1 << 29))
         bus, _ = controller.step((accepted_at + 8000) % (1 << 29))
-        green_again, _ = controller.step((accepted_at + 16000) % (1 << 29))
+        weather, _ = controller.step((accepted_at + 16000) % (1 << 29))
+        green_again, _ = controller.step((accepted_at + 24000) % (1 << 29))
         self.assertEqual(before_cycle[:8 * WIDTH], green[:8 * WIDTH])
         self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertNotEqual(weather[:8 * WIDTH], bus[:8 * WIDTH])
         self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
 
     def test_countdown_row_removal_and_immediate_refresh(self):
@@ -174,18 +189,18 @@ class ProductionTest(unittest.TestCase):
             validUntil=reference + 10, departureAt=reference + 300)
         controller = Controller()
         fresh, _ = controller.step(0, response(value))
-        controller.step(32000)  # regular poll, Green-B cycle
-        old, action = controller.step(33000, {'status': 500, 'headers': {}})
+        controller.step(24000)  # regular poll, Green-B cycle
+        old, action = controller.step(25000, {'status': 500, 'headers': {}})
         self.assertIsNone(action)
         self.assertNotEqual(old, fresh)
         self.assertEqual(hashlib.sha256(old).hexdigest(), RETAINED_OLD_DATA_GOLDEN)
         self.assertEqual(controller.next_fetch_in_ms, 30000)
-        self.assertEqual(controller.step(63000)[1], 'fetch')
-        offline, _ = controller.step(128000, {'failure': 'timeout'})
+        self.assertEqual(controller.step(55000)[1], 'fetch')
+        offline, _ = controller.step(144000, {'failure': 'timeout'})
         self.assertEqual(hashlib.sha256(offline).hexdigest(), OFFLINE_GOLDEN)
         self.assertEqual(controller.next_fetch_in_ms, 61103)
-        recovered_value = snapshot(reference=reference + 129)
-        restored, _ = controller.step(129000, response(recovered_value))
+        recovered_value = snapshot(reference=reference + 145)
+        restored, _ = controller.step(145000, response(recovered_value))
         self.assertTrue(controller.accepted)
         expected, _ = Controller().step(0, response(recovered_value))
         self.assertEqual(restored, expected)
@@ -229,12 +244,12 @@ class ProductionTest(unittest.TestCase):
     def test_accepted_poll_preserves_service_cycle(self):
         controller = Controller()
         green, _ = controller.step(0, response(snapshot()))
-        bus, action = controller.step(30000)
+        green_at_poll, action = controller.step(30000)
         self.assertEqual(action, 'fetch')
-        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(green_at_poll[:8 * WIDTH], green[:8 * WIDTH])
         refreshed, _ = controller.step(31000, response(snapshot(reference=1736956831)))
         self.assertTrue(controller.accepted)
-        self.assertEqual(refreshed[:8 * WIDTH], bus[:8 * WIDTH])
+        self.assertEqual(refreshed[:8 * WIDTH], green_at_poll[:8 * WIDTH])
 
     def test_clock_anomalies_do_not_replace_or_reanchor(self):
         for reference in (1736956799, 1736956875):
@@ -301,7 +316,7 @@ class ProductionTest(unittest.TestCase):
         controller = Controller()
         controller.step(0, response(value))
         old, _ = controller.step(7000)
-        after_departure, _ = controller.step(16000)
+        after_departure, _ = controller.step(24000)
         self.assertNotEqual(after_departure, old)
         self.assertIn(5, after_departure[24 * WIDTH:32 * WIDTH])
 
@@ -322,11 +337,11 @@ class ProductionTest(unittest.TestCase):
         value = snapshot(count=1)
         reference = value['clock']['referenceAt']
         value['services']['green_b_inbound']['departures'][0].update(
-            validUntil=reference + 1, departureAt=reference + 300)
+            validUntil=reference + 9, departureAt=reference + 300)
         controller = Controller()
         controller.step(0, response(value))
-        just_before, _ = controller.step(117999)
-        offline, _ = controller.step(118000)
+        just_before, _ = controller.step(125999)
+        offline, _ = controller.step(126000)
         self.assertIn(5, just_before[24 * WIDTH:32 * WIDTH])
         self.assertNotEqual(just_before, offline)
         self.assertEqual(set(offline), {0, 1})
@@ -354,6 +369,93 @@ class ProductionTest(unittest.TestCase):
             frame, _ = controller.step(8000)
             actual.append(hashlib.sha256(frame).hexdigest())
         self.assertEqual(actual, BUS_GOLDENS)
+
+    def test_api_weather_fixtures_render_complete_golden_frames(self):
+        names = ('available', 'extreme', 'partial', 'stale',
+                 'time-boundary', 'unavailable')
+        expected = (
+            '792a20810855bc20f04d6951970e55f3ad0684e445b059d7f25b5f3162cfdce5',
+            '76eeebbd521e182c4f81eb1cd7cfc5f866a11b5277beda108bb900e3dc042573',
+            'a19398f61c580ab84be6c67e042132aa2679c65bfa1453b9df59905ae1bcd6f9',
+            '3e7ee6cd3f7d2ffcb5bd9a77d73ae20ecda533bd3a1d483c20cc6404b703564b',
+            '744fcc576be55aae944ec7e5f0139122dfe593795d72d761cfc3fd3703337def',
+            'da28c8262a1d7c639192fa4ce8f7e1ed7ac005173ca7d9f2744df075cac60e68',
+        )
+        actual = []
+        for name in names:
+            controller = Controller()
+            controller.step(0, response(fixture('snapshot-weather-%s.json' % name)))
+            frame, _ = controller.step(16000)
+            self.assertTrue(controller.accepted)
+            self.assertEqual(len(frame), WIDTH * HEIGHT)
+            actual.append(hashlib.sha256(frame).hexdigest())
+        self.assertEqual(tuple(actual), expected)
+
+    def test_retained_weather_becomes_stale_at_exact_one_hour_boundary(self):
+        reference = 1736956800
+        before = snapshot(reference=reference)
+        before['weather']['checkedAt'] = reference - 3580
+        before['weather']['sourceUpdatedAt'] = before['weather']['checkedAt']
+        boundary = copy.deepcopy(before)
+        boundary['weather']['checkedAt'] -= 1
+        boundary['weather']['sourceUpdatedAt'] -= 1
+        frames = []
+        for value in (before, boundary):
+            controller = Controller()
+            controller.step(0, response(value))
+            frame, _ = controller.step(16000)
+            frames.append(frame)
+        self.assertNotEqual(frames[0], frames[1])
+        self.assertIn(5, frames[1][7 * WIDTH:12 * WIDTH])
+
+    def test_equal_start_is_eligible_then_exhaustion_shows_no_weather(self):
+        boundary = 1736960400
+        value = snapshot(reference=boundary - 19)
+        value['weather']['periods'] = value['weather']['periods'][:1]
+        value['weather']['expiresAt'] = value['weather']['periods'][0]['endAt']
+        controller = Controller()
+        controller.step(0, response(value))
+        eligible, _ = controller.step(16000)
+        exhausted, _ = controller.step(17000)
+        self.assertNotEqual(eligible, exhausted)
+        self.assertNotIn(1, eligible[7 * WIDTH:12 * WIDTH])
+        self.assertIn(1, exhausted[7 * WIDTH:12 * WIDTH])
+
+    def test_weather_selection_advances_without_repeating_or_padding(self):
+        value = fixture('snapshot-weather-partial.json')
+        controller = Controller()
+        controller.step(0, response(value))
+        initial, _ = controller.step(16000)
+        # Advance to the next UTC-hour boundary while returning to weather screen.
+        elapsed = 3600 * 1000 + 16000
+        advanced, _ = controller.step(elapsed % (1 << 29))
+        self.assertNotEqual(advanced, initial)
+        # The remaining single period leaves the unused columns black.
+        self.assertEqual(advanced[14 * WIDTH + 22:32 * WIDTH:WIDTH], bytes(18))
+
+    def test_successful_refresh_preserves_weather_screen(self):
+        value = snapshot()
+        controller = Controller()
+        controller.step(0, response(value))
+        weather, _ = controller.step(16000)
+        refreshed = snapshot(reference=value['clock']['referenceAt'] + 17)
+        after_refresh, _ = controller.step(17000, response(refreshed))
+        self.assertTrue(controller.accepted)
+        # A successful refresh updates data without restarting the rotation.
+        self.assertEqual(after_refresh, weather)
+
+    def test_weather_expires_to_no_weather_without_aging_transit(self):
+        value = snapshot()
+        value['weather']['expiresAt'] = value['clock']['referenceAt'] + 20
+        controller = Controller()
+        transit, _ = controller.step(0, response(value))
+        no_weather, _ = controller.step(16000)
+        self.assertNotEqual(no_weather, transit)
+        expired, _ = controller.step(40000)
+        self.assertNotEqual(expired, no_weather)
+        # The next Green-B screen still has its original transit header.
+        green, _ = controller.step(48000)
+        self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
 
     def test_outbound_is_valid_but_never_displayed(self):
         value = snapshot()
@@ -489,6 +591,54 @@ class ProductionTest(unittest.TestCase):
             value[field] = invalid
             self.assert_rejected(response(value))
 
+    def test_strict_weather_contract(self):
+        base = snapshot()
+        invalid_weather = (
+            ('state', 'fresh'), ('provider', 'other'), ('checkedAt', True),
+            ('expiresAt', base['clock']['referenceAt']), ('extra', 1),
+        )
+        for field, invalid in invalid_weather:
+            value = copy.deepcopy(base)
+            value['weather'][field] = invalid
+            self.assert_rejected(response(value))
+        for field in ('state', 'provider', 'units', 'checkedAt', 'expiresAt', 'periods'):
+            value = copy.deepcopy(base)
+            del value['weather'][field]
+            self.assert_rejected(response(value))
+        for field, invalid in (
+                ('startAt', 1), ('endAt', 1), ('temperature', -201),
+                ('temperature', 201), ('precipitation', -1),
+                ('precipitation', 101), ('extra', 1)):
+            value = copy.deepcopy(base)
+            value['weather']['periods'][0][field] = invalid
+            self.assert_rejected(response(value))
+        value = copy.deepcopy(base)
+        value['weather']['periods'][1]['startAt'] += 3600
+        value['weather']['periods'][1]['endAt'] += 3600
+        self.assert_rejected(response(value))
+        mutations = []
+        value = copy.deepcopy(base)
+        value['weather']['checkedAt'] = base['clock']['referenceAt'] + 1
+        mutations.append(value)
+        value = copy.deepcopy(base)
+        value['weather']['sourceUpdatedAt'] = value['weather']['checkedAt'] + 1
+        mutations.append(value)
+        value = copy.deepcopy(base)
+        value['weather']['units']['extra'] = 'x'
+        mutations.append(value)
+        value = copy.deepcopy(base)
+        value['weather']['periods'].append(copy.deepcopy(value['weather']['periods'][-1]))
+        mutations.append(value)
+        value = copy.deepcopy(base)
+        value['weather'].update(state='unavailable', periods=[])
+        value['weather']['periods'] = base['weather']['periods'][:1]
+        mutations.append(value)
+        value = copy.deepcopy(base)
+        value['weather'].update(state='available', periods=[])
+        mutations.append(value)
+        for value in mutations:
+            self.assert_rejected(response(value))
+
     def test_clock_and_root_shapes(self):
         for field, invalid in (('referenceAt', True), ('referenceAt', 1.5),
                                ('referenceAt', 8640000000001),
@@ -497,7 +647,7 @@ class ProductionTest(unittest.TestCase):
             value = snapshot()
             value['clock'][field] = invalid
             self.assert_rejected(response(value))
-        for field in ('version', 'clock', 'services'):
+        for field in ('version', 'clock', 'services', 'weather'):
             value = snapshot()
             del value[field]
             self.assert_rejected(response(value))

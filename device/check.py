@@ -79,11 +79,21 @@ def run_tests():
         raise RuntimeError("application behavior tests failed")
 
 
+def check_preview():
+    sys.path.insert(0, str(ROOT))
+    from preview import render
+
+    path = ROOT / "weather-preview.svg"
+    if not path.exists() or path.read_text() != render():
+        raise RuntimeError("weather preview is stale; run python3 device/preview.py")
+
+
 def main():
     checks = (
         ("syntax", check_syntax),
         ("imports", check_imports),
         ("behavior", run_tests),
+        ("preview", check_preview),
         ("secrets", check_secrets),
     )
     for name, check in checks:
