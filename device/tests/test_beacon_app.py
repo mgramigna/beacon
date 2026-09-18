@@ -371,11 +371,11 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            '8b6a431837977943553af3427a7a99c88a30fde8b9e883c14bf1fc340761008f',
-            '7251d89493468b163c1134e82996eedfef91480e22d91afffd28fb4b09b7c5b2',
-            'ae1c2f361644de9867c8600d423801cef67f1306ed7f914237244a6612ab96ef',
-            '7b7e62391d6ebf05fcb15246a372c43c9ac40cd55da0c3d5177300508f33e895',
-            '15ee6635a2b90c3ec37616cca75ce5b15c486aa6b8ebf0dc3bb1a5583ab001f4',
+            '355f29dbda9d635bbd910b7c535146284022fce7d646884245fbef51e35e2a4b',
+            'da3caf34d8dd32a261f9e1a9367b8fd3f6b8b0b031c17c700fabd825b51af048',
+            '48ffd9808a40704608d5c4257e8bbfb27cd9fb655c567df975c379c671a58905',
+            'd3f7be6171b0c553b08d447e856cedfdb593658b6acaee4e5c7607d3ca26234b',
+            '9eef82a1885af2fbb696297159d8b5eca76969716699733e5a5434c441b30433',
             '3f3e461d92640adaea9d95f8a4d55f187a707e5714484067d42e400633652c7b',
         )
         actual = []
@@ -524,12 +524,12 @@ class ProductionTest(unittest.TestCase):
             return b''.join(bytes(frame[y * WIDTH + left:y * WIDTH + left + width])
                             for y in range(top, bottom))
 
-        self.assertNotEqual(column(spring, 8, 1, 6, 11),
-                            column(spring, 30, 1, 6, 11))
-        self.assertEqual(column(fall, 8, 1, 6, 11),
-                         column(fall, 30, 1, 6, 11))
-        self.assertNotEqual(column(fall, 0, 8, 18),
-                            column(fall, 22, 8, 18))
+        self.assertNotEqual(column(spring, 5, 7, 12, 15),
+                            column(spring, 27, 7, 12, 15))
+        self.assertEqual(column(fall, 5, 7, 12, 15),
+                         column(fall, 27, 7, 12, 15))
+        self.assertNotEqual(column(fall, 0, 16, 21),
+                            column(fall, 22, 16, 21))
 
     def test_blocking_request_catches_up_minute_date_and_weather_period(self):
         # 2025-01-01 04:59:40 UTC is Dec 31, 11:59 PM Eastern. A failed
@@ -834,7 +834,7 @@ class ProductionTest(unittest.TestCase):
 
 
 OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
-RETAINED_OLD_DATA_GOLDEN = '01be28187fd19b5d6cf0fb474744f06a66294d739aefceebe80f25837c223f0a'
+RETAINED_OLD_DATA_GOLDEN = 'c1083715ea5a200a5d8d1192ac3afa1a09f90478f71fd18b8f2d4abff568e856'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
 CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 

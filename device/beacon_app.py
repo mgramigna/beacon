@@ -314,18 +314,6 @@ WEATHER_ICONS = {
 }
 
 
-def _small2x(pixels, text, x, y, color):
-    for character in text:
-        for row, bits in enumerate(SMALL[character]):
-            for column in range(3):
-                if bits & (4 >> column):
-                    for dy in (0, 1):
-                        for dx in (0, 1):
-                            pixels[(y + row * 2 + dy) * WIDTH + x
-                                   + column * 2 + dx] = color
-        x += 8
-
-
 def _weather_icon(pixels, icon, x, y, color):
     for row, bits in enumerate(icon):
         for column in range(5):
@@ -374,21 +362,13 @@ def _weather_frame(snapshot, now):
         local = _local_seconds(period['startAt'])
         hour = (local // 3600) % 24
         icon, icon_color = _icon_for(period['precipitation'], hour)
+        _weather_icon(pixels, icon, left + (width - 5) // 2, 1, icon_color)
         label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
-        label_width = len(label) * 4 - 1
-        header_width = 5 + 1 + label_width
-        header_x = left + (width - header_width) // 2
-        _weather_icon(pixels, icon, header_x, 1, icon_color)
-        _small(pixels, label, header_x + 6, 1, WHITE)
+        _centered_small(pixels, label, left, width, 7, WHITE)
 
         temperature = period['temperature']
-        text = str(temperature)
         color = _heat_color(temperature)
-        if len(text) <= 2:
-            _small2x(pixels, text,
-                     left + (width - (len(text) * 8 - 2)) // 2, 8, color)
-        else:
-            _centered_small(pixels, '%dF' % temperature, left, width, 10, color)
+        _centered_small(pixels, '%dF' % temperature, left, width, 16, color)
 
         precipitation = period['precipitation']
         chance = '?%' if precipitation is None else '%d%%' % precipitation
