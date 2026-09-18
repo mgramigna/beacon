@@ -43,8 +43,10 @@ def starting_frame():
 # the number of indexed colors. Values are intentionally sparse and dim for
 # the indoor panel. Keep STARTING's original red unchanged.
 PALETTE = (0x000000, 0x400000, 0x004000, 0x808080,
-           0x000040, 0x804000, 0x404000, 0x404040)
+           0x000040, 0x804000, 0x404000, 0x404040,
+           0x182868, 0x1C3474, 0x645400, 0x682000, 0x1C1C1C, 0x383838)
 RED, GREEN, WHITE, BLUE, AMBER, BUS_YELLOW, DIM = range(1, 8)
+COOL, RAIN, SUN, HOT, DIM_GRAY, TEXT_GRAY = range(8, 14)
 MAX_BODY = 4096
 SERVICES = ('green_b_inbound', 'green_b_outbound', '65_inbound')
 REASONS = ('estimated', 'scheduled', 'stale', 'delayed_uncertain',
@@ -304,38 +306,94 @@ def _centered_small(pixels, text, left, width, y, color):
     _small(pixels, text, left + (width - text_width) // 2, y, color)
 
 
+WEATHER_ICONS = {
+    'sun': (0b01010, 0b00100, 0b01110, 0b00100, 0b01010),
+    'moon': (0b01110, 0b11000, 0b11000, 0b11000, 0b01110),
+    'cloud': (0b00000, 0b01110, 0b11111, 0b11111, 0b00000),
+    'rain': (0b01110, 0b11111, 0b00000, 0b01010, 0b01010),
+}
+
+
+def _small2x(pixels, text, x, y, color):
+    for character in text:
+        for row, bits in enumerate(SMALL[character]):
+            for column in range(3):
+                if bits & (4 >> column):
+                    for dy in (0, 1):
+                        for dx in (0, 1):
+                            pixels[(y + row * 2 + dy) * WIDTH + x
+                                   + column * 2 + dx] = color
+        x += 8
+
+
+def _weather_icon(pixels, icon, x, color):
+    for row, bits in enumerate(icon):
+        for column in range(5):
+            if bits & (1 << (4 - column)):
+                for dy in (0, 1):
+                    for dx in (0, 1):
+                        pixels[(1 + row * 2 + dy) * WIDTH + x
+                               + column * 2 + dx] = color
+
+
+def _heat_color(temperature):
+    if temperature >= 85:
+        return HOT
+    if temperature >= 75:
+        return AMBER
+    if temperature >= 50:
+        return WHITE
+    return COOL
+
+
+def _icon_for(precipitation, hour):
+    if precipitation is None:
+        return WEATHER_ICONS['cloud'], TEXT_GRAY
+    if precipitation >= 40:
+        return WEATHER_ICONS['rain'], RAIN
+    if precipitation <= 20:
+        name = 'moon' if hour >= 19 or hour < 6 else 'sun'
+        return WEATHER_ICONS[name], SUN
+    return WEATHER_ICONS['cloud'], WHITE
+
+
 def _weather_frame(snapshot, now):
     pixels = bytearray(WIDTH * HEIGHT)
-    date = _local_date(now)
-    _small(pixels, date, 0, 0, WHITE)
-    time = _local_time(now)
-    _small(pixels, time, WIDTH - (len(time) * 4 - 1), 0, WHITE)
-
     weather = snapshot['weather']
     periods = [period for period in weather['periods'] if period['startAt'] >= now][:3]
     unavailable = (weather['state'] == 'unavailable'
                    or now >= weather['expiresAt'] or not periods)
-    _small(pixels, 'NWS', 0, 7, BLUE)
     if unavailable:
-        _small(pixels, 'NO WEATHER', 24, 7, RED)
+        _centered_small(pixels, 'NO WEATHER', 0, WIDTH, 14, RED)
         return pixels
+
     stale = weather['state'] == 'stale' or now >= weather['checkedAt'] + 3600
-    if stale:
-        _small(pixels, 'STALE', 44, 7, AMBER)
-    elif weather['state'] == 'partial':
-        _small(pixels, 'PART', 48, 7, AMBER)
+    status_width = WIDTH if stale else WIDTH // 2 if weather['state'] == 'partial' else 0
+    pixels[:status_width] = bytes([AMBER]) * status_width
 
     for index, period in enumerate(periods):
         left = index * 22
         width = 20 if index == 2 else 21
         local = _local_seconds(period['startAt'])
         hour = (local // 3600) % 24
-        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
-        _centered_small(pixels, label, left, width, 14, WHITE)
-        _centered_small(pixels, '%dF' % period['temperature'], left, width, 20, WHITE)
+        icon, icon_color = _icon_for(period['precipitation'], hour)
+        _weather_icon(pixels, icon, left + (width - 10) // 2, icon_color)
+
+        temperature = period['temperature']
+        text = str(temperature)
+        color = _heat_color(temperature)
+        if len(text) <= 2:
+            _small2x(pixels, text,
+                     left + (width - (len(text) * 8 - 2)) // 2, 12, color)
+        else:
+            _centered_small(pixels, '%dF' % temperature, left, width, 14, color)
+
         precipitation = period['precipitation']
         chance = '?%' if precipitation is None else '%d%%' % precipitation
-        _centered_small(pixels, chance, left, width, 27, BLUE)
+        chance_color = RAIN if precipitation is not None and precipitation >= 40 else TEXT_GRAY
+        _centered_small(pixels, chance, left, width, 22, chance_color)
+        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
+        _centered_small(pixels, label, left, width, 27, TEXT_GRAY)
     return pixels
 
 

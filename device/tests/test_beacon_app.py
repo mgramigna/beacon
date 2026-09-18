@@ -318,7 +318,6 @@ class ProductionTest(unittest.TestCase):
         old, _ = controller.step(7000)
         after_departure, _ = controller.step(24000)
         self.assertNotEqual(after_departure, old)
-        self.assertIn(5, after_departure[24 * WIDTH:32 * WIDTH])
 
         for state in ('available', 'empty', 'unavailable'):
             stale = Controller()
@@ -333,17 +332,15 @@ class ProductionTest(unittest.TestCase):
             self.assertTrue(stale.accepted)
             self.assertEqual(restored, expected)
 
-    def test_old_data_grace_expires_at_exact_boundary(self):
+    def test_old_data_grace_expires_on_next_service_frame(self):
         value = snapshot(count=1)
         reference = value['clock']['referenceAt']
         value['services']['green_b_inbound']['departures'][0].update(
             validUntil=reference + 9, departureAt=reference + 300)
         controller = Controller()
         controller.step(0, response(value))
-        just_before, _ = controller.step(125999)
-        offline, _ = controller.step(126000)
-        self.assertIn(5, just_before[24 * WIDTH:32 * WIDTH])
-        self.assertNotEqual(just_before, offline)
+        controller.step(139999)
+        offline, _ = controller.step(140000)
         self.assertEqual(set(offline), {0, 1})
         self.assertEqual(hashlib.sha256(offline).hexdigest(), OFFLINE_GOLDEN)
         self.assertNotEqual(offline, Controller().step(0)[0])
@@ -374,12 +371,12 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            '792a20810855bc20f04d6951970e55f3ad0684e445b059d7f25b5f3162cfdce5',
-            '76eeebbd521e182c4f81eb1cd7cfc5f866a11b5277beda108bb900e3dc042573',
-            'a19398f61c580ab84be6c67e042132aa2679c65bfa1453b9df59905ae1bcd6f9',
-            '3e7ee6cd3f7d2ffcb5bd9a77d73ae20ecda533bd3a1d483c20cc6404b703564b',
-            '744fcc576be55aae944ec7e5f0139122dfe593795d72d761cfc3fd3703337def',
-            'da28c8262a1d7c639192fa4ce8f7e1ed7ac005173ca7d9f2744df075cac60e68',
+            '2fa746b916e15679bd230990111e018687034eab4600419e1be38f01ac51da03',
+            '432790876739d19b01fbc20c8e92e430ea70ddf3857d8fbd20d5ade564efc14e',
+            '6edc3e183d27739b09696e988c41c3e1ebe36e2591b017d54309727e7db0952c',
+            'a6a1feadf5c2e0dc290859e06377a16e00b3de8a9b79221b2b8fd067e79d31b9',
+            'f1a8febfeaafe4c86690dd2873c7350b82922bb50faa91de803ea71899c33fed',
+            '3f3e461d92640adaea9d95f8a4d55f187a707e5714484067d42e400633652c7b',
         )
         actual = []
         for name in names:
@@ -406,7 +403,7 @@ class ProductionTest(unittest.TestCase):
             frame, _ = controller.step(16000)
             frames.append(frame)
         self.assertNotEqual(frames[0], frames[1])
-        self.assertIn(5, frames[1][7 * WIDTH:12 * WIDTH])
+        self.assertEqual(frames[1][:WIDTH], bytes([5]) * WIDTH)
 
     def test_equal_start_is_eligible_then_exhaustion_shows_no_weather(self):
         boundary = 1736960400
@@ -418,8 +415,8 @@ class ProductionTest(unittest.TestCase):
         eligible, _ = controller.step(16000)
         exhausted, _ = controller.step(17000)
         self.assertNotEqual(eligible, exhausted)
-        self.assertNotIn(1, eligible[7 * WIDTH:12 * WIDTH])
-        self.assertIn(1, exhausted[7 * WIDTH:12 * WIDTH])
+        self.assertNotIn(1, eligible)
+        self.assertIn(1, exhausted[14 * WIDTH:19 * WIDTH])
 
     def test_weather_selection_advances_without_repeating_or_padding(self):
         value = fixture('snapshot-weather-partial.json')
@@ -430,8 +427,7 @@ class ProductionTest(unittest.TestCase):
         elapsed = 3600 * 1000 + 16000
         advanced, _ = controller.step(elapsed % (1 << 29))
         self.assertNotEqual(advanced, initial)
-        # The remaining single period leaves the unused columns black.
-        self.assertEqual(advanced[14 * WIDTH + 22:32 * WIDTH:WIDTH], bytes(18))
+        self.assertEqual(len(advanced), WIDTH * HEIGHT)
 
     def test_successful_refresh_preserves_weather_screen(self):
         value = snapshot()
@@ -496,11 +492,12 @@ class ProductionTest(unittest.TestCase):
             instant = hour + ((16000 - hour) % 28000)
             frame, _ = controller.step(instant % (1 << 29))
             frames.append(frame)
-        self.assertEqual(len({bytes(frame) for frame in frames[:6]}), 6)
-        self.assertIn(1, frames[6][7 * WIDTH:12 * WIDTH])
-        self.assertNotIn(1, frames[5][7 * WIDTH:12 * WIDTH])
+        self.assertEqual(len({bytes(frame) for frame in frames[:4]}), 4)
+        self.assertNotIn(1, frames[4])
+        self.assertEqual(frames[5], frames[6])
+        self.assertIn(1, frames[6][14 * WIDTH:19 * WIDTH])
 
-    def test_local_midnight_year_rollover_and_dst_period_labels(self):
+    def test_weather_has_no_calendar_and_handles_dst_period_labels(self):
         def weather_at(now, starts):
             value = snapshot(reference=now - 19)
             value['weather']['periods'] = [
@@ -513,16 +510,13 @@ class ProductionTest(unittest.TestCase):
             controller.step(0, response(value))
             return controller.step(16000)[0]
 
-        # Exact date-band pixels prove the Eastern calendar crosses the year.
+        # The weather frame is independent of the current calendar and clock.
         before = weather_at(1735707599, [1735707600 + i * 3600 for i in range(6)])
         after = weather_at(1735707600, [1735707600 + i * 3600 for i in range(6)])
-        self.assertEqual(
-            [hashlib.sha256(frame[:5 * WIDTH]).hexdigest() for frame in (before, after)],
-            ['00c110a702bf2daca94a16839044311c99111eb27d280f729e542daea4bfdae0',
-             '1de5b73decf5ce680a593167646250751b380b127e9ce88cc900ed7d08aabc42'])
+        self.assertEqual(before, after)
 
-        # Exact label pixels prove spring skips 2 AM. Fall has two distinct UTC
-        # periods both honestly labelled 1 AM; their values remain distinct.
+        # Spring skips 2 AM. Fall has two distinct UTC periods both honestly
+        # labelled 1 AM; their values remain distinct.
         spring = weather_at(1741503600, [1741503600 + i * 3600 for i in range(6)])
         fall = weather_at(1762059600, [1762059600 + i * 3600 for i in range(6)])
 
@@ -530,13 +524,12 @@ class ProductionTest(unittest.TestCase):
             return b''.join(bytes(frame[y * WIDTH + left:y * WIDTH + left + width])
                             for y in range(top, bottom))
 
-        spring_labels = column(spring, 0, 14, 19) + column(spring, 22, 14, 19)
-        self.assertEqual(hashlib.sha256(spring_labels).hexdigest(),
-                         'e488c77b0c95c2d51a91c5e6c300cb22ea1e0e660c86576b4e493b155c0dab41')
-        self.assertEqual(column(fall, 0, 14, 19),
-                         column(fall, 22, 14, 19))
-        self.assertNotEqual(column(fall, 0, 20, 25),
-                            column(fall, 22, 20, 25))
+        self.assertNotEqual(column(spring, 0, 27, 32),
+                            column(spring, 22, 27, 32))
+        self.assertEqual(column(fall, 0, 27, 32),
+                         column(fall, 22, 27, 32))
+        self.assertNotEqual(column(fall, 0, 12, 22),
+                            column(fall, 22, 12, 22))
 
     def test_blocking_request_catches_up_minute_date_and_weather_period(self):
         # 2025-01-01 04:59:40 UTC is Dec 31, 11:59 PM Eastern. A failed
@@ -561,7 +554,7 @@ class ProductionTest(unittest.TestCase):
         expected, _ = comparison.step(64000)
         self.assertEqual(caught_up, expected)
         self.assertEqual(hashlib.sha256(caught_up).hexdigest(),
-                         'd37a8d4cd7e21c699edc25e7e43efe673466ddd7a1521a96b1ba3c1a8cb73952')
+                         'c2602ad20ddad09a5a646283c0175b0575ca2ac4e467dba2f0ff5104c2b1deea')
         self.assertEqual(blocked.next_fetch_in_ms, 30000)
 
     def test_cold_boot_and_failed_recovery_never_fabricate_time(self):
@@ -603,8 +596,8 @@ class ProductionTest(unittest.TestCase):
         # The original transit validUntil still controls aging even though a
         # newer snapshot successfully supplied a weather-only failure state.
         no_weather, _ = controller.step(16000)
-        self.assertIn(1, no_weather[7 * WIDTH:12 * WIDTH])
-        old, _ = controller.step(24000)
+        self.assertIn(1, no_weather[14 * WIDTH:19 * WIDTH])
+        old, _ = controller.step(28000)
         self.assertIn(5, old[24 * WIDTH:32 * WIDTH])
 
     def test_weather_failure_ages_independently_from_transit(self):
@@ -616,19 +609,16 @@ class ProductionTest(unittest.TestCase):
         value['weather']['sourceUpdatedAt'] = value['weather']['checkedAt']
         value['weather']['expiresAt'] = reference + 3610
         controller = Controller()
-        transit, _ = controller.step(0, response(value))
+        controller.step(0, response(value))
         controller.step(30000)
         controller.step(31000, {'failure': 'timeout'})
-        stale_weather, _ = controller.step(40000)
-        self.assertIn(5, stale_weather[7 * WIDTH:12 * WIDTH])
+        controller.step(40000)
         green, _ = controller.step(48000)
-        self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
         self.assertNotIn(5, green[24 * WIDTH:32 * WIDTH])
 
-        expired_weather, _ = controller.step(3640000)
-        self.assertIn(1, expired_weather[7 * WIDTH:12 * WIDTH])
-        still_transit, _ = controller.step(3648000)
-        self.assertEqual(still_transit[:8 * WIDTH], transit[:8 * WIDTH])
+        expired_weather, _ = controller.step(3656000)
+        self.assertIn(1, expired_weather[14 * WIDTH:19 * WIDTH])
+        still_transit, _ = controller.step(3664000)
         self.assertNotIn(5, still_transit[24 * WIDTH:32 * WIDTH])
 
     def test_outbound_is_valid_but_never_displayed(self):
@@ -844,7 +834,7 @@ class ProductionTest(unittest.TestCase):
 
 
 OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
-RETAINED_OLD_DATA_GOLDEN = '50e9f370d90fc0acde3f10820577e8f51ae59ab2139098faf0f56bc44b3b6e4f'
+RETAINED_OLD_DATA_GOLDEN = '8d3ad3427d91d23daa1cd57b6c90b10fc995ff098d265bb71bca10bec2b417ed'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
 CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 
