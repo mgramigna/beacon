@@ -62,6 +62,21 @@ def check_imports():
                 raise RuntimeError("%s: unresolved imports: %s" % (source, sorted(unknown)))
 
 
+def check_micropython_builtins():
+    # Host tests run on CPython, which accepts constructs the CircuitPython
+    # runtime rejects. Reject the known gaps here so they fail the gate before
+    # deployment. Currently: next(iterable, default) — MicroPython's next()
+    # takes exactly one argument.
+    for source in PRODUCTION_FILES:
+        tree = ast.parse(source.read_text(), filename=str(source))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == 'next' and len(node.args) > 1):
+                raise RuntimeError(
+                    "%s:%d: two-argument next() is not supported by CircuitPython"
+                    % (source, node.lineno))
+
+
 def check_secrets():
     for path in tracked_files():
         if path.name in SECRET_FILE_NAMES:
@@ -92,6 +107,7 @@ def main():
     checks = (
         ("syntax", check_syntax),
         ("imports", check_imports),
+        ("micropython", check_micropython_builtins),
         ("behavior", run_tests),
         ("preview", check_preview),
         ("secrets", check_secrets),

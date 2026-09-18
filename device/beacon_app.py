@@ -371,7 +371,13 @@ def _weather_windows(periods, now):
         temperature = None
         if candidates:
             # Use the target hour, or the next remaining hour once it has passed.
-            representative = next((p for h, p in candidates if h >= target), None)
+            # CircuitPython's next() takes a single argument; find the target
+            # hour (or the next remaining one) with an explicit loop.
+            representative = None
+            for candidate_hour, candidate in candidates:
+                if candidate_hour >= target:
+                    representative = candidate
+                    break
             if representative is not None:
                 temperature = representative['temperature']
         expected_start = max(start, hour) if slot_day == day else start
