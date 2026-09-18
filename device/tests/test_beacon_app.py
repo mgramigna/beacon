@@ -161,7 +161,7 @@ class ProductionTest(unittest.TestCase):
         before_cycle, _ = controller.step((accepted_at + 7999) % (1 << 29))
         bus, _ = controller.step((accepted_at + 8000) % (1 << 29))
         weather, _ = controller.step((accepted_at + 16000) % (1 << 29))
-        green_again, _ = controller.step((accepted_at + 24000) % (1 << 29))
+        green_again, _ = controller.step((accepted_at + 28000) % (1 << 29))
         self.assertEqual(before_cycle[:8 * WIDTH], green[:8 * WIDTH])
         self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
         self.assertNotEqual(weather[:8 * WIDTH], bus[:8 * WIDTH])
@@ -276,7 +276,7 @@ class ProductionTest(unittest.TestCase):
             frame, _ = wrapped.step(instant % (1 << 29))
         equivalent = Controller()
         expected, _ = equivalent.step((7 * day) % (1 << 29), response(value))
-        # Seven days is an exact number of eight-second Service cycles.
+        # Seven days is an exact number of 28-second display rotations.
         self.assertEqual(frame[:8 * WIDTH], expected[:8 * WIDTH])
 
     def test_mixed_empty_and_unavailable_outcomes_are_service_local(self):
@@ -451,10 +451,10 @@ class ProductionTest(unittest.TestCase):
         transit, _ = controller.step(0, response(value))
         no_weather, _ = controller.step(16000)
         self.assertNotEqual(no_weather, transit)
-        expired, _ = controller.step(40000)
+        expired, _ = controller.step(44000)
         self.assertNotEqual(expired, no_weather)
         # The next Green-B screen still has its original transit header.
-        green, _ = controller.step(48000)
+        green, _ = controller.step(56000)
         self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
 
     def test_exact_screen_boundaries_and_large_step_cycle_catch_up(self):
@@ -465,10 +465,12 @@ class ProductionTest(unittest.TestCase):
         bus, _ = controller.step(8000)
         before_weather, _ = controller.step(15999)
         weather, _ = controller.step(16000)
-        before_green, _ = controller.step(23999)
-        green_again, _ = controller.step(24000)
+        still_weather, _ = controller.step(23999)
+        before_green, _ = controller.step(27999)
+        green_again, _ = controller.step(28000)
         self.assertEqual(before_bus[:8 * WIDTH], green[:8 * WIDTH])
         self.assertEqual(before_weather[:8 * WIDTH], bus[:8 * WIDTH])
+        self.assertEqual(still_weather, weather)
         self.assertEqual(before_green[:7 * WIDTH], weather[:7 * WIDTH])
         self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
 
@@ -476,7 +478,7 @@ class ProductionTest(unittest.TestCase):
         # first frame after return reflects the resulting cycle position.
         blocked = Controller()
         blocked.step(0, response(value))
-        blocked.step(30000)  # request begins six seconds into Green-B
+        blocked.step(30000)  # request begins two seconds into Green-B
         caught_up, _ = blocked.step(47000, {'failure': 'timeout'})
         comparison = Controller()
         comparison.step(0, response(value))
@@ -490,7 +492,8 @@ class ProductionTest(unittest.TestCase):
         controller.step(0, response(value))
         frames = []
         for hours in range(7):
-            instant = 16000 + hours * 3600000
+            hour = hours * 3600000
+            instant = hour + ((16000 - hour) % 28000)
             frame, _ = controller.step(instant % (1 << 29))
             frames.append(frame)
         self.assertEqual(len({bytes(frame) for frame in frames[:6]}), 6)

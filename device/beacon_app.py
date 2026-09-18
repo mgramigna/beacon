@@ -258,8 +258,7 @@ DISPLAY_SERVICES = (
     ('green_b_inbound', 'GREEN B', GREEN),
     ('65_inbound', 'BUS 65', BUS_YELLOW),
 )
-DISPLAY_SCREEN_COUNT = 3
-CYCLE_MS = 8000
+DISPLAY_SCREEN_DURATIONS_MS = (8000, 8000, 12000)
 POLL_MS = 30000
 TRANSIENT_BACKOFF_MS = (30000, 60000, 120000, 240000, 300000)
 MAX_JITTER_MS = 3000
@@ -505,9 +504,14 @@ class Controller:
         if self._snapshot is not None:
             self._anchor_elapsed_ms += elapsed
             self._poll_elapsed_ms += elapsed
-            cycle_length = CYCLE_MS * DISPLAY_SCREEN_COUNT
+            cycle_length = sum(DISPLAY_SCREEN_DURATIONS_MS)
             self._cycle_elapsed_ms = (self._cycle_elapsed_ms + elapsed) % cycle_length
-            self._service_index = self._cycle_elapsed_ms // CYCLE_MS
+            cumulative_duration = 0
+            for index, duration in enumerate(DISPLAY_SCREEN_DURATIONS_MS):
+                cumulative_duration += duration
+                if self._cycle_elapsed_ms < cumulative_duration:
+                    self._service_index = index
+                    break
         if self._wait_remaining_ms is not None:
             self._wait_remaining_ms = max(0, self._wait_remaining_ms - elapsed)
 
