@@ -147,7 +147,7 @@ class NetworkTest(unittest.TestCase):
                 self.assert_cleaned_up()
 
     def test_oversized_declared_body_rejected_before_read(self):
-        self.response.headers['Content-Length'] = '4097'
+        self.response.headers['Content-Length'] = '8193'
         self.assertEqual(self.network.fetch(), {'failure': 'transport'})
         self.response.iter_content.assert_not_called()
         self.assert_cleaned_up()

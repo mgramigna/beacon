@@ -31,7 +31,7 @@ const period = (
   temperature: number,
   precipitation: number | null,
 ) => {
-  const startAt = Math.ceil(referenceAt / 3600) * 3600 + hour * 3600;
+  const startAt = Math.floor(referenceAt / 3600) * 3600 + hour * 3600;
   return { startAt, endAt: startAt + 3600, temperature, precipitation };
 };
 
@@ -48,7 +48,7 @@ const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Service> =>
             expiresAt: referenceAt + (state === "stale" ? 900 : 3600),
           };
           if (state === "unavailable") return { ...common, periods: [] };
-          const count = state === "partial" ? 3 : 6;
+          const count = state === "partial" ? 3 : 48;
           return {
             ...common,
             sourceUpdatedAt: referenceAt - (state === "stale" ? 7200 : 600),
@@ -57,7 +57,7 @@ const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Service> =>
                 referenceAt,
                 index,
                 32 + index,
-                state === "partial" && index === 1 ? null : index * 10,
+                state === "partial" && index === 1 ? null : (index % 11) * 10,
               ),
             ),
           };
@@ -231,7 +231,7 @@ const select = (generation: Generation | undefined, attemptedAt: number, referen
     generation.checkedAt + retentionSeconds,
     generation.periods.at(-1)?.endAt ?? generation.checkedAt,
   );
-  const periods = generation.periods.filter((item) => item.startAt >= referenceAt).slice(0, 6);
+  const periods = generation.periods.filter((item) => item.endAt > referenceAt).slice(0, 48);
   const sourceMetadata: SourceMetadata = {};
   if (generation.sourceUpdatedAt !== undefined)
     sourceMetadata.sourceUpdatedAt = generation.sourceUpdatedAt;
@@ -246,7 +246,7 @@ const select = (generation: Generation | undefined, attemptedAt: number, referen
     };
   }
   const stale = referenceAt - generation.checkedAt >= staleSeconds;
-  const partial = periods.length < 6 || periods.some((item) => item.precipitation === null);
+  const partial = periods.length < 48 || periods.some((item) => item.precipitation === null);
   return {
     ...common,
     ...sourceMetadata,

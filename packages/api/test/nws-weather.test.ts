@@ -23,7 +23,7 @@ const forecast = (
   return {
     properties: {
       updateTime: options.updateTime ?? new Date((at - 600) * 1000).toISOString(),
-      periods: Array.from({ length: 8 }, (_, index) => ({
+      periods: Array.from({ length: 50 }, (_, index) => ({
         startTime: new Date((at + index * 3600) * 1000).toISOString(),
         endTime: new Date((at + (index + 1) * 3600) * 1000).toISOString(),
         temperature: 30 + index,
@@ -35,7 +35,7 @@ const forecast = (
               ? options.precipitation === undefined
                 ? 10
                 : options.precipitation
-              : index * 10,
+              : (index % 11) * 10,
         },
       })),
     },
@@ -79,7 +79,10 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
     expect(first?.state).toBe("available");
     expect(first?.checkedAt).toBe(start);
     expect(first?.sourceUpdatedAt).toBe(start - 600);
-    expect(first?.periods).toHaveLength(6);
+    expect(first?.periods).toHaveLength(48);
+    expect(prepared[0]?.select(start + 1800).periods[0]?.startAt).toBe(start);
+    expect(prepared[0]?.select(start + 3600).periods[0]?.startAt).toBe(start + 3600);
+    expect(first?.expiresAt).toBe(start + 6 * 3600);
     expect(requests.map(({ url }) => url)).toEqual([pointUrl, hourlyUrl]);
     expect(requests[0]?.headers.accept).toBe("application/geo+json");
     expect(requests[0]?.headers["user-agent"]).toContain("test@example.com");
@@ -152,7 +155,7 @@ for (const [name, transition] of [
       yield* TestClock.setTime(transition * 1000);
       const weather = yield* Weather.Service;
       const selected = (yield* weather.prepare()).select(transition);
-      expect(selected.periods).toHaveLength(6);
+      expect(selected.periods).toHaveLength(48);
       for (const [index, item] of selected.periods.entries()) {
         expect(item.startAt).toBe(transition + index * 3600);
         expect(item.endAt).toBe(item.startAt + 3600);
@@ -190,6 +193,8 @@ it.effect("becomes unavailable exactly when forecast periods are exhausted", () 
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
     const prepared = yield* weather.prepare();
+    expect(prepared.select(start).state).toBe("partial");
+    expect(prepared.select(start + 3599).periods).toHaveLength(2);
     expect(prepared.select(start + 3600).periods).toHaveLength(1);
     expect(prepared.select(start + 3600).state).toBe("stale");
     expect(prepared.select(start + 2 * 3600).state).toBe("unavailable");
@@ -274,7 +279,7 @@ it.effect("retains malformed refreshes, preserves null, then becomes stale and u
     const retained = (yield* Fiber.join(refreshFiber)).select(start + 3602);
     expect(retained.state).toBe("stale");
     expect(retained.checkedAt).toBe(start);
-    expect(retained.periods[0]?.startAt).toBe(start + 2 * 3600);
+    expect(retained.periods[0]?.startAt).toBe(start + 3600);
     expect(calls).toBe(3); // malformed provider data is not retried
 
     yield* TestClock.adjust("5 hours");

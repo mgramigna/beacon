@@ -56,7 +56,7 @@ export const layerWithWeather = Layer.effect(
         const json = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(snapshot).pipe(
           Effect.mapError(() => new SnapshotUnavailable()),
         );
-        if (new TextEncoder().encode(json).byteLength > 4096)
+        if (new TextEncoder().encode(json).byteLength > 8192)
           return yield* new SnapshotUnavailable();
         return snapshot;
       }),

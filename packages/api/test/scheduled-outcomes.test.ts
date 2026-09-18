@@ -82,7 +82,7 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
     expect(response.status).toBe(200);
     expect(body.version).toBe(1);
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
-    expect(new TextEncoder().encode(JSON.stringify(body)).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(JSON.stringify(body)).byteLength).toBeLessThanOrEqual(8192);
     for (const service of Object.values(body.services)) {
       expect(service.state).toBe("available");
       expect(service.reasons).toEqual(["scheduled", "realtime_unavailable"]);
@@ -637,7 +637,7 @@ it("real source Web composition keeps auth/no-store and all-unavailable HTTP 200
     const text = await response.text();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(8192);
     expect(text).not.toContain("synthetic-mbta-key");
     expect(count).toBe(12);
   } finally {

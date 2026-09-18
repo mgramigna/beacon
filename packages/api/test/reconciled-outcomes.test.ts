@@ -566,7 +566,7 @@ it("Web composition preserves no-store and the body budget with reconciled predi
     const text = await response.text();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(8192);
     expect(JSON.parse(text).services["65_inbound"].departures[0]?.source).toBe("predicted");
   } finally {
     await web.dispose();

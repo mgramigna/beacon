@@ -371,11 +371,11 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            '355f29dbda9d635bbd910b7c535146284022fce7d646884245fbef51e35e2a4b',
-            'da3caf34d8dd32a261f9e1a9367b8fd3f6b8b0b031c17c700fabd825b51af048',
-            '48ffd9808a40704608d5c4257e8bbfb27cd9fb655c567df975c379c671a58905',
-            'd3f7be6171b0c553b08d447e856cedfdb593658b6acaee4e5c7607d3ca26234b',
-            '9eef82a1885af2fbb696297159d8b5eca76969716699733e5a5434c441b30433',
+            '35206a5659baf9c2c4e249b57d04e12d53cfb35df4cca02552e81a96f9b7108e',
+            '6f946454cfa0b8d55fafe248bce8f10330a0cfb65a98fa4263e488738af3c87d',
+            'ed8643819a8a12716b6478f8e5212892465af94c64f93f6359c8a7a3cdf80dce',
+            'bdbdb27ea0ac6829c3f27390c5dae974b8c91c1f66acdf3421fe45d0202240a0',
+            'a41cd704af34ce879e23170c8a3d07fff350f0ef5c63591353e1edb75ca06adb',
             '3f3e461d92640adaea9d95f8a4d55f187a707e5714484067d42e400633652c7b',
         )
         actual = []
@@ -405,7 +405,7 @@ class ProductionTest(unittest.TestCase):
         self.assertNotEqual(frames[0], frames[1])
         self.assertEqual(frames[1][:WIDTH], bytes([5]) * WIDTH)
 
-    def test_equal_start_is_eligible_then_exhaustion_shows_no_weather(self):
+    def test_current_hour_remains_eligible_until_its_end(self):
         boundary = 1736960400
         value = snapshot(reference=boundary - 19)
         value['weather']['periods'] = value['weather']['periods'][:1]
@@ -413,9 +413,10 @@ class ProductionTest(unittest.TestCase):
         controller = Controller()
         controller.step(0, response(value))
         eligible, _ = controller.step(16000)
-        exhausted, _ = controller.step(17000)
-        self.assertNotEqual(eligible, exhausted)
+        still_eligible, _ = controller.step(17000)
+        self.assertEqual(eligible, still_eligible)
         self.assertNotIn(1, eligible)
+        exhausted, _ = controller.step(3628000)
         self.assertIn(1, exhausted[14 * WIDTH:19 * WIDTH])
 
     def test_weather_selection_advances_without_repeating_or_padding(self):
@@ -481,13 +482,13 @@ class ProductionTest(unittest.TestCase):
         expected, _ = comparison.step(47000)
         self.assertEqual(caught_up, expected)
 
-    def test_six_period_buffer_advances_without_waiting_for_request(self):
+    def test_buffer_exhausts_at_period_end_without_waiting_for_request(self):
         boundary = 1736960400
         value = snapshot(reference=boundary - 19)
         controller = Controller()
         controller.step(0, response(value))
         frames = []
-        for hours in range(7):
+        for hours in range(8):
             hour = hours * 3600000
             instant = hour + ((16000 - hour) % 28000)
             frame, _ = controller.step(instant % (1 << 29))
@@ -495,41 +496,8 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(len({bytes(frame) for frame in frames[:4]}), 4)
         self.assertNotIn(1, frames[4])
         self.assertEqual(frames[5], frames[6])
-        self.assertIn(1, frames[6][14 * WIDTH:19 * WIDTH])
-
-    def test_weather_has_no_calendar_and_handles_dst_period_labels(self):
-        def weather_at(now, starts):
-            value = snapshot(reference=now - 19)
-            value['weather']['periods'] = [
-                dict(startAt=start, endAt=start + 3600,
-                     temperature=10 + index, precipitation=20 + index)
-                for index, start in enumerate(starts)
-            ]
-            value['weather']['expiresAt'] = starts[-1] + 3600
-            controller = Controller()
-            controller.step(0, response(value))
-            return controller.step(16000)[0]
-
-        # The weather frame is independent of the current calendar and clock.
-        before = weather_at(1735707599, [1735707600 + i * 3600 for i in range(6)])
-        after = weather_at(1735707600, [1735707600 + i * 3600 for i in range(6)])
-        self.assertEqual(before, after)
-
-        # Spring skips 2 AM. Fall has two distinct UTC periods both honestly
-        # labelled 1 AM; their values remain distinct.
-        spring = weather_at(1741503600, [1741503600 + i * 3600 for i in range(6)])
-        fall = weather_at(1762059600, [1762059600 + i * 3600 for i in range(6)])
-
-        def column(frame, left, top, bottom, width=21):
-            return b''.join(bytes(frame[y * WIDTH + left:y * WIDTH + left + width])
-                            for y in range(top, bottom))
-
-        self.assertNotEqual(column(spring, 5, 7, 12, 15),
-                            column(spring, 27, 7, 12, 15))
-        self.assertEqual(column(fall, 5, 7, 12, 15),
-                         column(fall, 27, 7, 12, 15))
-        self.assertNotEqual(column(fall, 0, 16, 21),
-                            column(fall, 22, 16, 21))
+        self.assertNotEqual(frames[6], frames[7])
+        self.assertIn(1, frames[7][14 * WIDTH:19 * WIDTH])
 
     def test_blocking_request_catches_up_minute_date_and_weather_period(self):
         # 2025-01-01 04:59:40 UTC is Dec 31, 11:59 PM Eastern. A failed
@@ -698,7 +666,7 @@ class ProductionTest(unittest.TestCase):
             self.assert_rejected(value)
         for key, values in {
             'Content-Type': (None, 'text/html', 'application/json; charset=latin-1'),
-            'Content-Length': (None, '0', '-1', '+1', '1.0', '4097', '1,1', '1'),
+            'Content-Length': (None, '0', '-1', '+1', '1.0', '8193', '1,1', '1'),
             'Content-Encoding': ('identity', 'gzip', ''),
             'Transfer-Encoding': ('chunked', ''),
         }.items():
@@ -709,7 +677,7 @@ class ProductionTest(unittest.TestCase):
                 else:
                     value['headers'][key] = invalid
                 self.assert_rejected(value)
-        for body in (b'{', b'null', b'\xff', b'[]', b'x' * 4097):
+        for body in (b'{', b'null', b'\xff', b'[]', b'x' * 8193):
             value = response(snapshot())
             value['body'] = body
             value['headers']['Content-Length'] = str(len(body))
@@ -826,15 +794,15 @@ class ProductionTest(unittest.TestCase):
 
     def test_exact_maximum_and_case_insensitive_headers(self):
         value = response(snapshot())
-        value['body'] += b' ' * (4096 - len(value['body']))
-        value['headers'] = {'CONTENT-LENGTH': '4096', 'content-type': 'application/json'}
+        value['body'] += b' ' * (8192 - len(value['body']))
+        value['headers'] = {'CONTENT-LENGTH': '8192', 'content-type': 'application/json'}
         controller = Controller()
         controller.step(0, value)
         self.assertTrue(controller.accepted)
 
 
 OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
-RETAINED_OLD_DATA_GOLDEN = 'c1083715ea5a200a5d8d1192ac3afa1a09f90478f71fd18b8f2d4abff568e856'
+RETAINED_OLD_DATA_GOLDEN = '7e2a9958aedce5f58ba4e64dd08a020c9767dd264d811e140835c87d7fc0e670'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
 CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 

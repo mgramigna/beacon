@@ -16,7 +16,7 @@ import ssl
 import wifi
 
 URL = "https://beacon-api-psi.vercel.app/v1/snapshot"
-MAX_BODY_BYTES = 4096
+MAX_BODY_BYTES = 8192
 SERVICES = ("green_b_inbound", "green_b_outbound", "65_inbound")
 
 

@@ -93,10 +93,10 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
     const api = yield* app;
     const [body, response] = yield* api.snapshot.get({ responseMode: "decoded-and-response" });
     expect(response.status).toBe(200);
-    expect(new TextEncoder().encode(yield* response.text).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(yield* response.text).byteLength).toBeLessThanOrEqual(8192);
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
     expect(body.weather.state).toBe("available");
-    expect(body.weather.periods).toHaveLength(6);
+    expect(body.weather.periods).toHaveLength(48);
     for (const outcome of Object.values(body.services)) {
       // Ordinary V3-shaped predictions stay unresolved at the evidence gate:
       // the real pipeline serves scheduled fallback and says so.
@@ -123,8 +123,8 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
 );
 
 for (const [state, weather, periodCount] of [
-  ["available", Weather.available, 6],
-  ["stale", Weather.stale, 6],
+  ["available", Weather.available, 48],
+  ["stale", Weather.stale, 48],
   ["partial", Weather.partial, 3],
   ["unavailable", Weather.unavailable, 0],
 ] as const) {
@@ -186,7 +186,7 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
     const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, nws);
     const first = yield* api.snapshot.get();
     expect(first.weather.state).toBe("partial");
-    expect(first.weather.periods).toHaveLength(6);
+    expect(first.weather.periods).toHaveLength(7);
     expect(first.weather.sourceUpdatedAt).toBe(referenceAt - 600);
     expect(first.weather.periods[1]?.precipitation).toBeNull();
     expect(weatherCalls).toBe(2);

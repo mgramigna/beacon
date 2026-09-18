@@ -1,6 +1,9 @@
 {
   "version": 1,
-  "clock": { "referenceAt": 1894708800, "utcOffsetSeconds": -18000 },
+  "clock": {
+    "referenceAt": 1894708800,
+    "utcOffsetSeconds": -18000
+  },
   "services": {
     "green_b_inbound": {
       "state": "unavailable",
@@ -21,17 +24,302 @@
   "weather": {
     "state": "available",
     "provider": "nws",
-    "units": { "temperature": "fahrenheit", "precipitation": "percent" },
+    "units": {
+      "temperature": "fahrenheit",
+      "precipitation": "percent"
+    },
     "checkedAt": 1894708740,
     "sourceUpdatedAt": 1894708200,
     "expiresAt": 1894712400,
     "periods": [
-      { "startAt": 1894708800, "endAt": 1894712400, "temperature": 32, "precipitation": 0 },
-      { "startAt": 1894712400, "endAt": 1894716000, "temperature": 33, "precipitation": 10 },
-      { "startAt": 1894716000, "endAt": 1894719600, "temperature": 34, "precipitation": 20 },
-      { "startAt": 1894719600, "endAt": 1894723200, "temperature": 35, "precipitation": 30 },
-      { "startAt": 1894723200, "endAt": 1894726800, "temperature": 36, "precipitation": 40 },
-      { "startAt": 1894726800, "endAt": 1894730400, "temperature": 37, "precipitation": 50 }
+      {
+        "startAt": 1894708800,
+        "endAt": 1894712400,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894712400,
+        "endAt": 1894716000,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894716000,
+        "endAt": 1894719600,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894719600,
+        "endAt": 1894723200,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894723200,
+        "endAt": 1894726800,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894726800,
+        "endAt": 1894730400,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894730400,
+        "endAt": 1894734000,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894734000,
+        "endAt": 1894737600,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894737600,
+        "endAt": 1894741200,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894741200,
+        "endAt": 1894744800,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894744800,
+        "endAt": 1894748400,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894748400,
+        "endAt": 1894752000,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894752000,
+        "endAt": 1894755600,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894755600,
+        "endAt": 1894759200,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894759200,
+        "endAt": 1894762800,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894762800,
+        "endAt": 1894766400,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894766400,
+        "endAt": 1894770000,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894770000,
+        "endAt": 1894773600,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894773600,
+        "endAt": 1894777200,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894777200,
+        "endAt": 1894780800,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894780800,
+        "endAt": 1894784400,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894784400,
+        "endAt": 1894788000,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894788000,
+        "endAt": 1894791600,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894791600,
+        "endAt": 1894795200,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894795200,
+        "endAt": 1894798800,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894798800,
+        "endAt": 1894802400,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894802400,
+        "endAt": 1894806000,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894806000,
+        "endAt": 1894809600,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894809600,
+        "endAt": 1894813200,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894813200,
+        "endAt": 1894816800,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894816800,
+        "endAt": 1894820400,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894820400,
+        "endAt": 1894824000,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894824000,
+        "endAt": 1894827600,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894827600,
+        "endAt": 1894831200,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894831200,
+        "endAt": 1894834800,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894834800,
+        "endAt": 1894838400,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894838400,
+        "endAt": 1894842000,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894842000,
+        "endAt": 1894845600,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894845600,
+        "endAt": 1894849200,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894849200,
+        "endAt": 1894852800,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894852800,
+        "endAt": 1894856400,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894856400,
+        "endAt": 1894860000,
+        "temperature": 37,
+        "precipitation": 50
+      },
+      {
+        "startAt": 1894860000,
+        "endAt": 1894863600,
+        "temperature": 32,
+        "precipitation": 0
+      },
+      {
+        "startAt": 1894863600,
+        "endAt": 1894867200,
+        "temperature": 33,
+        "precipitation": 10
+      },
+      {
+        "startAt": 1894867200,
+        "endAt": 1894870800,
+        "temperature": 34,
+        "precipitation": 20
+      },
+      {
+        "startAt": 1894870800,
+        "endAt": 1894874400,
+        "temperature": 35,
+        "precipitation": 30
+      },
+      {
+        "startAt": 1894874400,
+        "endAt": 1894878000,
+        "temperature": 36,
+        "precipitation": 40
+      },
+      {
+        "startAt": 1894878000,
+        "endAt": 1894881600,
+        "temperature": 37,
+        "precipitation": 50
+      }
     ]
   }
 }

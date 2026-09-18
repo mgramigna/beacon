@@ -37,7 +37,7 @@ export const SnapshotApi = HttpApi.make("beacon")
               identifier: "getSnapshot",
               summary: "Get combined clock, transit, and weather snapshot",
               description: [
-                "Returns up to three boarding departures per service within the next 90 minutes, at most six UTC-hour NWS forecast periods, and one shared server selection clock. No request parameters or body are required.",
+                "Returns up to three boarding departures per service within the next 90 minutes, at most 48 UTC-hour NWS forecast periods, and one shared server selection clock. No request parameters or body are required.",
                 "Weather state is available, stale, partial, or unavailable and never changes a transit outcome. Temperatures are integer Fahrenheit; precipitation is integer percent or null when unknown. sourceUpdatedAt is omitted when the provider update instant is unknown. expiresAt is the exclusive display deadline.",
                 "HTTP 200 can include available, empty or unavailable outcomes, including all services unavailable. Scheduled departures are timetable fallback, not live tracking. Ordinary live V3 predictions currently lack proven service-day identity and are omitted; do not present scheduled fallback as live predictions.",
                 "Poll no faster than once every 15 seconds in steady state. One application instance shares an allowance of four requests, refilling one request every 15 seconds. HTTP 429 has an empty body: wait at least the Retry-After number of seconds before retrying, rather than decoding a snapshot.",

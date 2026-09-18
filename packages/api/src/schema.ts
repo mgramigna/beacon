@@ -137,7 +137,7 @@ export interface WeatherPeriod extends Schema.Schema.Type<typeof WeatherPeriod> 
 export const WeatherOutcome = Schema.Struct({
   state: Schema.Literals(["available", "stale", "partial", "unavailable"]).annotate({
     description:
-      "available: complete current fixture horizon; stale: retained usable forecast with old underlying data; partial: fewer periods or unknown values; unavailable: no usable periods. State is independent of transit.",
+      "available: complete 48-period horizon; stale: retained usable forecast with old underlying data; partial: fewer periods or unknown values; unavailable: no usable periods. State is independent of transit.",
   }),
   provider: Schema.Literal("nws").annotate({
     description:
@@ -158,8 +158,9 @@ export const WeatherOutcome = Schema.Struct({
     description:
       "Exclusive display deadline. Clients must not display periods at or after this instant.",
   }),
-  periods: Schema.Array(WeatherPeriod).check(Schema.isMaxLength(6)).annotate({
-    description: "Zero to six consecutive, ascending UTC-hour forecast periods.",
+  periods: Schema.Array(WeatherPeriod).check(Schema.isMaxLength(48)).annotate({
+    description:
+      "Zero to 48 consecutive, ascending UTC-hour forecast periods, including the in-progress hour when supplied. Each endAt is after referenceAt; the forecast horizon does not extend the display deadline.",
   }),
 })
   .check(

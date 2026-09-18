@@ -216,7 +216,7 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
     const response = yield* api.snapshot.get({ responseMode: "response-only" });
     expect(response.status).toBe(200);
     const text = yield* response.text;
-    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(8192);
     const body = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))(text);
     expect(Object.keys(body).sort()).toEqual(["clock", "services", "version", "weather"]);
     expect(Object.keys(body.clock).sort()).toEqual(["referenceAt", "utcOffsetSeconds"]);
@@ -290,7 +290,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
       "65_inbound": maximalOutcome,
     };
     const maximum = 8_640_000_000_000;
-    const weatherStart = maximum - 21_600;
+    const weatherStart = maximum - 48 * 3600;
     const maximalWeather = {
       state: "available" as const,
       provider: "nws" as const,
@@ -298,7 +298,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
       checkedAt: minimum,
       sourceUpdatedAt: minimum,
       expiresAt: maximum,
-      periods: Array.from({ length: 6 }, (_, index) => ({
+      periods: Array.from({ length: 48 }, (_, index) => ({
         startAt: weatherStart + index * 3600,
         endAt: weatherStart + (index + 1) * 3600,
         temperature: -200,
@@ -330,7 +330,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
     const response = yield* api.snapshot.get({ responseMode: "response-only" });
     const encoded = yield* response.text;
     expect(response.status).toBe(200);
-    expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(4096);
+    expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(8192);
     expect(
       (yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))(encoded)).weather,
     ).toEqual(maximalWeather);

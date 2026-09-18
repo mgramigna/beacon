@@ -47,7 +47,7 @@ PALETTE = (0x000000, 0x400000, 0x004000, 0x808080,
            0x182868, 0x1C3474, 0x645400, 0x682000, 0x1C1C1C, 0x383838)
 RED, GREEN, WHITE, BLUE, AMBER, BUS_YELLOW, DIM = range(1, 8)
 COOL, RAIN, SUN, HOT, DIM_GRAY, TEXT_GRAY = range(8, 14)
-MAX_BODY = 4096
+MAX_BODY = 8192
 SERVICES = ('green_b_inbound', 'green_b_outbound', '65_inbound')
 REASONS = ('estimated', 'scheduled', 'stale', 'delayed_uncertain',
            'realtime_unavailable', 'lookup_failed', 'invalid_records')
@@ -163,7 +163,7 @@ def _snapshot(outcome):
         if weather['sourceUpdatedAt'] > weather['checkedAt']:
             raise ValueError('Future weather source')
     periods = weather['periods']
-    if (not isinstance(periods, list) or len(periods) > 6
+    if (not isinstance(periods, list) or len(periods) > 48
             or (weather['state'] == 'unavailable') != (len(periods) == 0)):
         raise ValueError('Invalid weather periods')
     if weather['state'] != 'unavailable' and weather['expiresAt'] <= clock['referenceAt']:
@@ -342,12 +342,56 @@ def _icon_for(precipitation, hour):
     return WEATHER_ICONS['cloud'], WHITE
 
 
+# Local windows: label, start hour, end hour, representative temperature hour.
+WEATHER_WINDOWS = (('AM', 7, 10, 8), ('MID', 10, 14, 12),
+                   ('PM', 14, 19, 16), ('EVE', 19, 23, 20))
+
+
+def _weather_windows(periods, now):
+    local_now = _local_seconds(now)
+    day = local_now // 86400
+    hour = local_now % 86400 // 3600
+    if hour < 10:
+        slots = ((day, 0), (day, 1), (day, 2))
+    elif hour < 14:
+        slots = ((day, 1), (day, 2), (day, 3))
+    elif hour < 19:
+        slots = ((day, 2), (day, 3), (day + 1, 0))
+    else:
+        slots = ((day + 1, 0), (day + 1, 1), (day + 1, 2))
+    columns = []
+    for slot_day, index in slots:
+        label, start, end, target = WEATHER_WINDOWS[index]
+        candidates = []
+        for period in periods:
+            local = _local_seconds(period['startAt'])
+            if (period['endAt'] > now and local // 86400 == slot_day
+                    and start <= local % 86400 // 3600 < end):
+                candidates.append((local % 86400 // 3600, period))
+        temperature = None
+        if candidates:
+            # Use the target hour, or the next remaining hour once it has passed.
+            representative = next((p for h, p in candidates if h >= target), None)
+            if representative is not None:
+                temperature = representative['temperature']
+        expected_start = max(start, hour) if slot_day == day else start
+        complete = (len(candidates) == end - expected_start
+                    and all(p['precipitation'] is not None for _, p in candidates))
+        # A missing hour could contain the peak; don't present a partial maximum
+        # as the window's rain chance.
+        precipitation = max(p['precipitation'] for _, p in candidates) if complete else None
+        columns.append((label, target, temperature, precipitation))
+    return columns
+
+
 def _weather_frame(snapshot, now):
     pixels = bytearray(WIDTH * HEIGHT)
     weather = snapshot['weather']
-    periods = [period for period in weather['periods'] if period['startAt'] >= now][:3]
+    columns = _weather_windows(weather['periods'], now)
     unavailable = (weather['state'] == 'unavailable'
-                   or now >= weather['expiresAt'] or not periods)
+                   or now >= weather['expiresAt']
+                   or all(temperature is None and rain is None
+                          for _, _, temperature, rain in columns))
     if unavailable:
         _centered_small(pixels, 'NO WEATHER', 0, WIDTH, 14, RED)
         return pixels
@@ -356,22 +400,18 @@ def _weather_frame(snapshot, now):
     status_width = WIDTH if stale else WIDTH // 2 if weather['state'] == 'partial' else 0
     pixels[:status_width] = bytes([AMBER]) * status_width
 
-    for index, period in enumerate(periods):
+    for index, (label, hour, temperature, precipitation) in enumerate(columns):
         left = index * 22
         width = 20 if index == 2 else 21
-        local = _local_seconds(period['startAt'])
-        hour = (local // 3600) % 24
-        icon, icon_color = _icon_for(period['precipitation'], hour)
+        icon, icon_color = _icon_for(precipitation, hour)
         _weather_icon(pixels, icon, left + (width - 5) // 2, 1, icon_color)
-        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
         _centered_small(pixels, label, left, width, 7, WHITE)
 
-        temperature = period['temperature']
-        color = _heat_color(temperature)
-        _centered_small(pixels, '%dF' % temperature, left, width, 16, color)
+        color = TEXT_GRAY if temperature is None else _heat_color(temperature)
+        text = '-' if temperature is None else '%dF' % temperature
+        _centered_small(pixels, text, left, width, 16, color)
 
-        precipitation = period['precipitation']
-        chance = '?%' if precipitation is None else '%d%%' % precipitation
+        chance = '-' if precipitation is None else '%d%%' % precipitation
         chance_color = RAIN if precipitation is not None and precipitation >= 40 else TEXT_GRAY
         _centered_small(pixels, chance, left, width, 26, chance_color)
     return pixels

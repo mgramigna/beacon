@@ -21,7 +21,7 @@ from adafruit_ticks import ticks_add, ticks_diff
 WIDTH = 64
 HEIGHT = 32
 BIT_DEPTH = 2
-MAX_BODY_BYTES = 4096
+MAX_BODY_BYTES = 8192
 SYNTHETIC_KEY = "0" * 64
 PRODUCTION_URL = "https://beacon-api-psi.vercel.app/v1/snapshot"
 SERVICE_NAMES = ("green_b_inbound", "green_b_outbound", "65_inbound")

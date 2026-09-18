@@ -7,8 +7,8 @@ import { Weather } from "../src/weather.ts";
 const referenceAt = 1894708800;
 
 for (const [state, layer, count] of [
-  ["available", Weather.available, 6],
-  ["stale", Weather.stale, 6],
+  ["available", Weather.available, 48],
+  ["stale", Weather.stale, 48],
   ["partial", Weather.partial, 3],
   ["unavailable", Weather.unavailable, 0],
 ] as const) {
@@ -43,11 +43,43 @@ for (const state of [
       const serverEncoded = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(snapshot);
       if (state !== "extreme" && state !== "time-boundary")
         expect(snapshot.weather.state).toBe(state);
+      if (snapshot.weather.state === "available" || snapshot.weather.state === "stale")
+        expect(snapshot.weather.periods).toHaveLength(48);
       expect(JSON.parse(json)).toEqual(JSON.parse(serverEncoded));
-      expect(new TextEncoder().encode(serverEncoded).byteLength).toBeLessThanOrEqual(4096);
+      expect(new TextEncoder().encode(serverEncoded).byteLength).toBeLessThanOrEqual(8192);
     }),
   );
 }
+
+it.effect("accepts the in-progress hour but rejects an ended hour at the snapshot clock", () =>
+  Effect.gen(function* () {
+    const weather = yield* Weather.Service;
+    const selected = (yield* weather.prepare()).select(referenceAt + 1800);
+    expect(selected.periods[0]?.startAt).toBe(referenceAt);
+    const unavailable = { state: "unavailable", reasons: [], departures: [] };
+    const snapshot = {
+      version: 1,
+      clock: { referenceAt: referenceAt + 1800, utcOffsetSeconds: -18000 },
+      services: {
+        green_b_inbound: unavailable,
+        green_b_outbound: unavailable,
+        "65_inbound": unavailable,
+      },
+      weather: selected,
+    };
+    expect(yield* Schema.decodeUnknownEffect(Snapshot)(snapshot)).toEqual(snapshot);
+    expect(
+      Exit.isFailure(
+        yield* Effect.exit(
+          Schema.decodeUnknownEffect(Snapshot)({
+            ...snapshot,
+            clock: { ...snapshot.clock, referenceAt: referenceAt + 3600 },
+          }),
+        ),
+      ),
+    ).toBe(true);
+  }).pipe(Effect.provide(Weather.available)),
+);
 
 it.effect("strictly rejects malformed weather boundaries, units, values and excess fields", () =>
   Effect.gen(function* () {
