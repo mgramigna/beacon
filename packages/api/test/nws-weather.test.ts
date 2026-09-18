@@ -101,6 +101,30 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
   }).pipe(Effect.provide(setup(transport)));
 });
 
+it.effect("normalizes discovery coordinates to NWS four-decimal precision", () => {
+  const canonicalPointUrl = "https://api.weather.gov/points/42.3492,-71.1496";
+  const urls: Array<string> = [];
+  const transport: Transport = (request, url) =>
+    Effect.sync(() => {
+      urls.push(url.href);
+      return response(request, url.href === canonicalPointUrl ? points() : forecast());
+    });
+  const layer = Weather.layerWithOptions({
+    latitude: 42.349217,
+    longitude: -71.149564,
+    userAgent: "Beacon weather test (test@example.com)",
+  }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))));
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const outcome = (yield* weather.prepare()).select(start);
+
+    expect(outcome.state).toBe("available");
+    expect(urls).toEqual([canonicalPointUrl, hourlyUrl]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("uses exact stale and expiry boundaries and exhausts forecast periods", () => {
   const transport: Transport = (request, url) =>
     Effect.succeed(response(request, url.href === pointUrl ? points() : forecast()));

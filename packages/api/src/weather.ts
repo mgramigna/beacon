@@ -169,6 +169,8 @@ const common = {
   units: { temperature: "fahrenheit" as const, precipitation: "percent" as const },
 };
 
+const nwsCoordinate = (value: number) => String(Number(value.toFixed(4)));
+
 const validOptions = (options: Options) =>
   Number.isFinite(options.latitude) &&
   options.latitude >= -90 &&
@@ -264,7 +266,7 @@ export const layerWithOptions = (options: Options) =>
     Effect.gen(function* () {
       if (!validOptions(options)) return yield* new ConfigurationError();
       const client = HttpClient.withScope(yield* HttpClient.HttpClient);
-      const pointUrl = `${origin}/points/${options.latitude},${options.longitude}`;
+      const pointUrl = `${origin}/points/${nwsCoordinate(options.latitude)},${nwsCoordinate(options.longitude)}`;
       const state = yield* SynchronizedRef.make<State>({
         mappingRefreshAt: -Infinity,
         forecastRefreshAt: -Infinity,
