@@ -393,7 +393,7 @@ def _weather_frame(snapshot, now):
         precipitation = period['precipitation']
         chance = '?%' if precipitation is None else '%d%%' % precipitation
         chance_color = RAIN if precipitation is not None and precipitation >= 40 else TEXT_GRAY
-        _centered_small(pixels, chance, left, width, 20, chance_color)
+        _centered_small(pixels, chance, left, width, 26, chance_color)
     return pixels
 
 

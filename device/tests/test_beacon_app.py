@@ -371,11 +371,11 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            '732a34bfd405fc1f89a2cdb1faa1f430b93b9d10b54a26acf94612c0b56fa58a',
-            '122ae28d66be0c73856171eaeab6dbf9b9f293c8876873051bac8075ca854ec6',
-            'b5bfe490a6ff3838bb46a23a0759ef8ace80e46031f7d6c6ec47f9fcc8d42059',
-            '633337ae89412c816ed6fbb3dd5e9578e1769de968c063fefcd288c8fd1cd256',
-            'f30593e1a78e9994e1e3565b5467ab7c2adad1930d61087d92b2194bc0f52a34',
+            '8b6a431837977943553af3427a7a99c88a30fde8b9e883c14bf1fc340761008f',
+            '7251d89493468b163c1134e82996eedfef91480e22d91afffd28fb4b09b7c5b2',
+            'ae1c2f361644de9867c8600d423801cef67f1306ed7f914237244a6612ab96ef',
+            '7b7e62391d6ebf05fcb15246a372c43c9ac40cd55da0c3d5177300508f33e895',
+            '15ee6635a2b90c3ec37616cca75ce5b15c486aa6b8ebf0dc3bb1a5583ab001f4',
             '3f3e461d92640adaea9d95f8a4d55f187a707e5714484067d42e400633652c7b',
         )
         actual = []
@@ -834,7 +834,7 @@ class ProductionTest(unittest.TestCase):
 
 
 OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
-RETAINED_OLD_DATA_GOLDEN = '2cb0f95a72b5012eb4ce8c6a8ff301ce9b814428d9a72bbe4cf0b75556db4dd8'
+RETAINED_OLD_DATA_GOLDEN = '01be28187fd19b5d6cf0fb474744f06a66294d739aefceebe80f25837c223f0a'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
 CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 
