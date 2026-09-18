@@ -326,14 +326,11 @@ def _small2x(pixels, text, x, y, color):
         x += 8
 
 
-def _weather_icon(pixels, icon, x, color):
+def _weather_icon(pixels, icon, x, y, color):
     for row, bits in enumerate(icon):
         for column in range(5):
             if bits & (1 << (4 - column)):
-                for dy in (0, 1):
-                    for dx in (0, 1):
-                        pixels[(1 + row * 2 + dy) * WIDTH + x
-                               + column * 2 + dx] = color
+                pixels[(y + row) * WIDTH + x + column] = color
 
 
 def _heat_color(temperature):
@@ -377,23 +374,26 @@ def _weather_frame(snapshot, now):
         local = _local_seconds(period['startAt'])
         hour = (local // 3600) % 24
         icon, icon_color = _icon_for(period['precipitation'], hour)
-        _weather_icon(pixels, icon, left + (width - 10) // 2, icon_color)
+        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
+        label_width = len(label) * 4 - 1
+        header_width = 5 + 1 + label_width
+        header_x = left + (width - header_width) // 2
+        _weather_icon(pixels, icon, header_x, 1, icon_color)
+        _small(pixels, label, header_x + 6, 1, WHITE)
 
         temperature = period['temperature']
         text = str(temperature)
         color = _heat_color(temperature)
         if len(text) <= 2:
             _small2x(pixels, text,
-                     left + (width - (len(text) * 8 - 2)) // 2, 12, color)
+                     left + (width - (len(text) * 8 - 2)) // 2, 8, color)
         else:
-            _centered_small(pixels, '%dF' % temperature, left, width, 14, color)
+            _centered_small(pixels, '%dF' % temperature, left, width, 10, color)
 
         precipitation = period['precipitation']
         chance = '?%' if precipitation is None else '%d%%' % precipitation
         chance_color = RAIN if precipitation is not None and precipitation >= 40 else TEXT_GRAY
-        _centered_small(pixels, chance, left, width, 22, chance_color)
-        label = '%d%s' % (hour % 12 or 12, 'AM' if hour < 12 else 'PM')
-        _centered_small(pixels, label, left, width, 27, TEXT_GRAY)
+        _centered_small(pixels, chance, left, width, 20, chance_color)
     return pixels
 
 
