@@ -13,7 +13,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("beacon/SnapshotService") {}
 
-export const layerWithWeather = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const allowance = yield* RequestAllowance.Allowance;
@@ -71,9 +71,5 @@ export const layerWithWeather = Layer.effect(
     });
   }),
 ).pipe(Layer.provide(RequestAllowance.layer));
-
-/** Offline-compatible default for focused transit tests; application roots use
- * layerWithWeather and provide their selected independent weather adapter. */
-export const layer = layerWithWeather.pipe(Layer.provide(Weather.available));
 
 export * as SnapshotApplication from "./snapshot.ts";

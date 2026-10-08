@@ -2,10 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import { Config, Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import { createServer, type IncomingMessage } from "node:http";
-import { OfflineFixtures } from "./fixtures.ts";
-import { NormalizedOutcomes } from "./normalized-outcomes.ts";
-import { applicationLayer } from "./web.ts";
-import { Weather } from "./weather.ts";
+import { applicationLayer, type ApplicationDependencies } from "./web.ts";
 
 export const portConfig = Config.schema(
   Schema.FiniteFromString.pipe(
@@ -14,16 +11,15 @@ export const portConfig = Config.schema(
   "PORT",
 ).pipe(Config.withDefault(3000));
 
-/** Scoped offline listener. The returned address contains the actual ephemeral port.
+/** Scoped Node listener. The returned address contains the actual ephemeral port.
  * Close the owning scope to stop accepting connections and cancel active requests.
  */
-export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = never>(
-  outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
-  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
+export const serve = Effect.fn("NodeServer.serve")(function* <E, EW>(
+  dependencies: ApplicationDependencies<E, EW>,
 ) {
   const port = yield* portConfig;
   // Acquire the application first so it is disposed only after the listener.
-  const handler = yield* HttpRouter.toHttpEffect(applicationLayer(outcomes, undefined, weather));
+  const handler = yield* HttpRouter.toHttpEffect(applicationLayer(dependencies));
   const server = createServer();
   const pendingCloses = new Set<Promise<void>>();
 
@@ -77,12 +73,9 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = ne
 /** Whole-server layer: acquires the listener and serves the application until
  * the owning scope closes. Entrypoints run this through Layer.launch; tests
  * build `serve` directly for address access. */
-export const serverLayer = <E = never, EW = never>(
-  outcomes: Layer.Layer<NormalizedOutcomes.Service, E> = OfflineFixtures.layer,
-  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
-) =>
+export const serverLayer = <E, EW>(dependencies: ApplicationDependencies<E, EW>) =>
   Layer.effectDiscard(
-    Effect.tap(serve(outcomes, weather), (address) =>
+    Effect.tap(serve(dependencies), (address) =>
       address._tag === "TcpAddress"
         ? Effect.log(`listening on http://${address.hostname}:${address.port}/v1/snapshot`)
         : Effect.log(`listening on ${address.path}/v1/snapshot`),

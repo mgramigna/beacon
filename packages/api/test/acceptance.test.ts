@@ -12,8 +12,9 @@ import { DeviceAuth } from "../src/auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { Pipeline } from "../src/pipeline.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
-import { FixtureTransport } from "../src/source-fixtures.ts";
+import { FixtureTransport } from "../src/demo/mbta.ts";
 import { Weather } from "../src/weather.ts";
+import { DemoWeather } from "../src/demo/weather.ts";
 
 /**
  * Cross-feature acceptance for #20: the finished pipeline (validated source
@@ -62,12 +63,12 @@ const countingFixture = () => {
 const client = <A, E, R, EW = never>(
   outcomes: Layer.Layer<A, E, R>,
   credential: string | undefined,
-  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
+  weather: Layer.Layer<Weather.Service, EW> = DemoWeather.available,
 ) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
       SnapshotHandlersLive.pipe(
-        Layer.provide(SnapshotApplication.layerWithWeather),
+        Layer.provide(SnapshotApplication.layer),
         Layer.provide(outcomes),
         Layer.provide(weather),
         Layer.provide(auth),
@@ -135,10 +136,10 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
 );
 
 for (const [state, weather, periodCount] of [
-  ["available", Weather.available, 48],
-  ["stale", Weather.stale, 48],
-  ["partial", Weather.partial, 3],
-  ["unavailable", Weather.unavailable, 0],
+  ["available", DemoWeather.available, 48],
+  ["stale", DemoWeather.stale, 48],
+  ["partial", DemoWeather.partial, 3],
+  ["unavailable", DemoWeather.unavailable, 0],
 ] as const) {
   it.effect(`serves deterministic ${state} weather through the authenticated boundary`, () =>
     Effect.gen(function* () {

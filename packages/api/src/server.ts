@@ -1,5 +1,6 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
+import { DeviceAuth } from "./auth.ts";
 import { serverLayer } from "./node.ts";
 import { Pipeline } from "./pipeline.ts";
 
@@ -17,5 +18,11 @@ Effect.gen(function* () {
   const mode = yield* Pipeline.modeConfig;
   yield* Effect.log(Pipeline.modeDescription(mode));
 
-  return yield* Layer.launch(serverLayer(Pipeline.modeOutcomes(mode), Pipeline.modeWeather(mode)));
+  return yield* Layer.launch(
+    serverLayer({
+      outcomes: Pipeline.modeOutcomes(mode),
+      weather: Pipeline.modeWeather(mode),
+      auth: DeviceAuth.layer,
+    }),
+  );
 }).pipe(NodeRuntime.runMain);

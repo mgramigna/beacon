@@ -14,7 +14,7 @@ import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
 import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
-import { SnapshotApplication } from "../src/snapshot.ts";
+import { snapshotLayer } from "./helpers/application.ts";
 import { Snapshot } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
@@ -104,7 +104,7 @@ const client = (
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
       SnapshotHandlersLive.pipe(
-        Layer.provide(SnapshotApplication.layer),
+        Layer.provide(snapshotLayer),
         Layer.provide(outcomes(transport, evidence)),
         Layer.provide(auth),
       ),
@@ -581,7 +581,7 @@ it.effect("an arrival-only timetable row can still have a boarding prediction", 
 );
 
 it("Web composition preserves no-store and the body budget with reconciled predictions", async () => {
-  const { makeWebHandler } = await import("../src/web.ts");
+  const { makeWebHandler } = await import("./helpers/application.ts");
   // Web runs in a separate runtime without a test clock: use real-clock-relative
   // Boston service days for the synthetic dated evidence.
   const now = Math.floor(Date.now() / 1000);

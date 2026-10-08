@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect";
-import { NormalizedOutcomes } from "./normalized-outcomes.ts";
-import type { ServiceOutcomes } from "./schema.ts";
+import { NormalizedOutcomes } from "../../src/normalized-outcomes.ts";
+import type { ServiceOutcomes } from "../../src/schema.ts";
 
 /** Explicit synthetic outcomes, relative to each snapshot's final clock reference. */
 export const layer = Layer.succeed(NormalizedOutcomes.Service, {

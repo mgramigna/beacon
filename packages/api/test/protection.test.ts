@@ -7,8 +7,7 @@ import { DeviceAuth } from "../src/auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { ServiceOutcomes } from "../src/schema.ts";
-import { SnapshotApplication } from "../src/snapshot.ts";
-import { makeWebHandler } from "../src/web.ts";
+import { makeWebHandler, snapshotLayer } from "./helpers/application.ts";
 import { NormalizedOutcomesFixture } from "./helpers/normalized-outcomes.ts";
 
 const key = "0123456789abcdef".repeat(4);
@@ -25,10 +24,7 @@ const auth = DeviceAuth.layer.pipe(
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: key }))),
 );
 
-const handlers = SnapshotHandlersLive.pipe(
-  Layer.provide(SnapshotApplication.layer),
-  Layer.provide(auth),
-);
+const handlers = SnapshotHandlersLive.pipe(Layer.provide(snapshotLayer), Layer.provide(auth));
 
 const clientWithCredential = (credential: string | undefined) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(

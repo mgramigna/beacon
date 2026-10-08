@@ -10,15 +10,18 @@ import { Weather } from "./weather.ts";
 /** Application composition: callers explicitly supply outcomes and configuration.
  * Hosting roots choose their runtime adapter and own its lifecycle.
  */
-export const applicationLayer = <E, EW = never>(
-  outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
-  auth: typeof DeviceAuth.layer = DeviceAuth.layer,
-  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
-) => {
-  const snapshot = SnapshotApplication.layerWithWeather.pipe(
-    Layer.provide(outcomes),
-    Layer.provide(weather),
-  );
+export interface ApplicationDependencies<E, EW> {
+  readonly outcomes: Layer.Layer<NormalizedOutcomes.Service, E>;
+  readonly auth: typeof DeviceAuth.layer;
+  readonly weather: Layer.Layer<Weather.Service, EW>;
+}
+
+export const applicationLayer = <E, EW>({
+  outcomes,
+  auth,
+  weather,
+}: ApplicationDependencies<E, EW>) => {
+  const snapshot = SnapshotApplication.layer.pipe(Layer.provide(outcomes), Layer.provide(weather));
 
   const handlers = SnapshotHandlersLive.pipe(Layer.provide(snapshot), Layer.provide(auth));
 
@@ -31,16 +34,14 @@ export const applicationLayer = <E, EW = never>(
   return application;
 };
 
-/** Offline/test convenience adapter, preserving the public handler/dispose API.
+/** Shared Web adapter for hosted entrypoints and tests.
  * Finish requests and consume/cancel their bodies before awaiting dispose().
  */
-export const makeWebHandler = <E, EW = never>(
-  outcomes: Layer.Layer<NormalizedOutcomes.Service, E>,
-  auth: typeof DeviceAuth.layer = DeviceAuth.layer,
+export const makeWebHandler = <E, EW>(
+  dependencies: ApplicationDependencies<E, EW>,
   options: { readonly disableLogger?: boolean | undefined } = {},
-  weather: Layer.Layer<Weather.Service, EW> = Weather.available,
 ) =>
-  HttpRouter.toWebHandler(applicationLayer(outcomes, auth, weather), {
+  HttpRouter.toWebHandler(applicationLayer(dependencies), {
     // Quiet by default for tests; hosting entrypoints enable request logging.
     disableLogger: options.disableLogger ?? true,
   });

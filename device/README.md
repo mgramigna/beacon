@@ -32,7 +32,7 @@ Run the standalone gate from the repository root:
 python3 device/check.py
 ```
 
-It checks production Python syntax, statically resolves CircuitPython imports, runs the complete-frame controller tests, verifies the checked-in weather preview is current, and rejects committed local settings or recognizable credential assignments. It does not import hardware modules on the host.
+It checks production, first-light, and probe-server Python syntax, statically resolves production and first-light CircuitPython imports, runs the complete-frame controller tests, verifies the checked-in weather preview is current, and rejects committed local settings or recognizable credential assignments. It does not import hardware modules on the host.
 
 Generate or inspect the deterministic fixture-driven release preview without hardware:
 
@@ -65,6 +65,25 @@ Deployment now makes an authenticated production request; obtain owner authoriza
 3. From approximately 5–15 feet and again in evening lighting, report text legibility, whether blue and amber bars are distinct, whether green and bus yellow are distinct, brightness comfort, cadence comfort, and any clipped/overlapping text. A photograph is useful; exclude credentials from the frame.
 4. Observe for at least two minutes, then cold boot and confirm another accepted fetch. Report flicker, random pixels, resets, unusual noise, and heating. Disconnect panel AC immediately if any electrical or thermal concern appears.
 5. Share only the fixed `BEACON_*` diagnostics above, never settings or credentials. Record results in `bring-up-log.md`.
+
+## Ongoing diagnostics
+
+- **Panel/wiring isolation:** retain `first-light.py` for provisioning and recovery. It uses built-ins only and needs neither Wi-Fi nor API credentials. With owner approval, stop the running application in the serial REPL, temporarily copy it to the board as `first-light.py`, and run `exec(open("first-light.py").read())`. This avoids replacing `code.py`. Follow the power/wiring precautions in `bring-up-log.md`; disconnect power before changing wiring. Ctrl-C stops the loop; reset restores production boot. Remove the temporary file afterward (deployment intentionally does not delete unrelated files).
+- **Board-only production connectivity:** with the panel and barrel supply disconnected, use the serial REPL to stop boot with Ctrl-C. With explicit owner authorization for a production request and the deployed libraries, CA, and local settings present, run:
+
+  ```python
+  import beacon_network
+  outcome = beacon_network.fetch()
+  print("BEACON_DIAGNOSTIC", outcome.get("failure", "http"), outcome.get("status"))
+  del outcome
+  ```
+
+  This uses the unchanged fixed-origin, verified production transport without initializing a framebuffer. It checks transport/framing, not full snapshot/controller acceptance. Do not print the outcome, headers, body, settings, or exception text. There is no separate authorization flag in production transport: obtain approval before the call. Reset resumes the normal application; do not reconnect panel wiring while powered.
+
+- **Full on-panel acceptance:** use the production `BEACON_*` diagnostics and physical acceptance procedure above, not old measurement clients.
+- **Controlled TLS / framing faults:** `probe/` remains available for board/runtime investigations and the outstanding direct-origin check; read [its safety and fixture limitations](probe/README.md) first. Host checks cannot establish board TLS behavior.
+
+The completed issue #36 `network-probe.py` and `production-probe.py` experiments have been retired. Their findings, exact recovery commit, and retention decisions are recorded in [tool-history.md](tool-history.md). Production CA assets, deployment safeguards, preview/contract fixtures, and first-light remain active.
 
 ## Network boundary
 

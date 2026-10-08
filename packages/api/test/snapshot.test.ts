@@ -10,7 +10,7 @@ import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
 import { Weather } from "../src/weather.ts";
 import { NormalizedOutcomesFixture } from "./helpers/normalized-outcomes.ts";
-import { makeWebHandler } from "../src/web.ts";
+import { makeWebHandler, snapshotLayer } from "./helpers/application.ts";
 
 const key = "0123456789abcdef".repeat(4);
 
@@ -64,10 +64,7 @@ const allUnavailable: ServiceOutcomes = {
   "65_inbound": unavailable,
 };
 
-const handlers = SnapshotHandlersLive.pipe(
-  Layer.provide(SnapshotApplication.layer),
-  Layer.provide(auth),
-);
+const handlers = SnapshotHandlersLive.pipe(Layer.provide(snapshotLayer), Layer.provide(auth));
 
 const clientWithCredential = (credential: string | undefined) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
@@ -336,7 +333,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
     });
 
     const maximalHandlers = SnapshotHandlersLive.pipe(
-      Layer.provide(SnapshotApplication.layerWithWeather),
+      Layer.provide(SnapshotApplication.layer),
       Layer.provide(NormalizedOutcomesFixture.testLayer(maximalServices)),
       Layer.provide(maximalWeatherLayer),
       Layer.provide(auth),

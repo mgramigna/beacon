@@ -1,7 +1,7 @@
 import { Clock, Effect, Layer, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http";
-import { IdentityEvidence } from "./identity-evidence.ts";
-import { ServiceDay } from "./mbta-source.ts";
+import { IdentityEvidence } from "../identity-evidence.ts";
+import { ServiceDay } from "../mbta-source.ts";
 
 const zone = "America/New_York";
 
@@ -182,4 +182,4 @@ export const engineEvidence = IdentityEvidence.synthetic((fact) => {
   return { _tag: "Resolved", serviceDay: decodeDay(match[1]) } as const;
 });
 
-export * as FixtureTransport from "./source-fixtures.ts";
+export * as FixtureTransport from "./mbta.ts";

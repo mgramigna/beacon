@@ -5,12 +5,12 @@ import * as http from "node:http";
 import { connect } from "node:net";
 import { vi } from "vitest";
 import { HttpClient } from "effect/unstable/http";
-import { OfflineFixtures } from "../src/fixtures.ts";
-import { serve } from "../src/node.ts";
+import { OfflineFixtures } from "./helpers/fixtures.ts";
+import { serve } from "./helpers/application.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { Pipeline } from "../src/pipeline.ts";
 import { Snapshot } from "../src/schema.ts";
-import { FixtureTransport } from "../src/source-fixtures.ts";
+import { FixtureTransport } from "../src/demo/mbta.ts";
 
 const key = "0123456789abcdef".repeat(4);
 

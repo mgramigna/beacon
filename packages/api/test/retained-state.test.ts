@@ -14,7 +14,7 @@ import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
 import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
-import { SnapshotApplication } from "../src/snapshot.ts";
+import { snapshotLayer } from "./helpers/application.ts";
 
 const key = "0123456789abcdef".repeat(4);
 
@@ -92,7 +92,7 @@ const client = (transport: Transport, evidence?: Layer.Layer<IdentityEvidence.Se
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
       SnapshotHandlersLive.pipe(
-        Layer.provide(SnapshotApplication.layer),
+        Layer.provide(snapshotLayer),
         Layer.provide(outcomes(transport, evidence)),
         Layer.provide(auth),
       ),

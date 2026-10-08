@@ -10,6 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PRODUCTION_FILES = tuple(ROOT / name for name in ("code.py", "beacon_app.py", "beacon_network.py"))
+DIAGNOSTIC_FILES = (ROOT / "first-light.py",)
+BOARD_FILES = PRODUCTION_FILES + DIAGNOSTIC_FILES
+HOST_TOOL_FILES = (ROOT / "probe" / "server.py",)
 CIRCUITPYTHON_MODULES = {
     "board",
     "displayio",
@@ -41,14 +44,14 @@ def tracked_files():
 
 
 def check_syntax():
-    for source in PRODUCTION_FILES:
+    for source in BOARD_FILES + HOST_TOOL_FILES:
         compile(source.read_bytes(), str(source), "exec")
 
 
 def check_imports():
     vendored = {path.stem for path in (ROOT / "lib").glob("*.mpy")}
     allowed = CIRCUITPYTHON_MODULES | LOCAL_MODULES | vendored
-    for source in PRODUCTION_FILES:
+    for source in BOARD_FILES:
         tree = ast.parse(source.read_text(), filename=str(source))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -67,7 +70,7 @@ def check_micropython_builtins():
     # runtime rejects. Reject the known gaps here so they fail the gate before
     # deployment. Currently: next(iterable, default) — MicroPython's next()
     # takes exactly one argument.
-    for source in PRODUCTION_FILES:
+    for source in BOARD_FILES:
         tree = ast.parse(source.read_text(), filename=str(source))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -81,6 +84,9 @@ def check_secrets():
     for path in tracked_files():
         if path.name in SECRET_FILE_NAMES:
             raise RuntimeError("local settings file is tracked: %s" % path)
+        # git ls-files includes tracked deletions until the cleanup is committed.
+        if not path.exists():
+            continue
         data = path.read_bytes()
         for pattern in SECRET_PATTERNS:
             if pattern.search(data):

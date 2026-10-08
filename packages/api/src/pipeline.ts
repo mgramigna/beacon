@@ -4,7 +4,8 @@ import { IdentityEvidence } from "./identity-evidence.ts";
 import { GtfsRtEvidence } from "./gtfs-rt-evidence.ts";
 import { MbtaSource } from "./mbta-source.ts";
 import { ScheduledOutcomes } from "./scheduled-outcomes.ts";
-import { engineEvidence, FixtureTransport } from "./source-fixtures.ts";
+import { engineEvidence, FixtureTransport } from "./demo/mbta.ts";
+import { DemoWeather } from "./demo/weather.ts";
 import { Weather } from "./weather.ts";
 
 /**
@@ -69,7 +70,7 @@ export const modeOutcomes = (mode: "fixture" | "engine" | "live") =>
 /** Fixture modes stay fully offline; explicit live mode acquires and retains NWS
  * forecasts for the configured representative point. */
 export const modeWeather = (mode: "fixture" | "engine" | "live") =>
-  mode === "live" ? Weather.live : mode === "engine" ? Weather.partial : Weather.available;
+  mode === "live" ? Weather.live : mode === "engine" ? DemoWeather.partial : DemoWeather.available;
 
 /** Human-readable composition description for entrypoint startup logs. */
 export const modeDescription = (mode: "fixture" | "engine" | "live") =>

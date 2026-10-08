@@ -3,14 +3,15 @@ import { Effect, Exit, Schema } from "effect";
 import { readFile } from "node:fs/promises";
 import { Snapshot, WeatherOutcome } from "../src/schema.ts";
 import { Weather } from "../src/weather.ts";
+import { DemoWeather } from "../src/demo/weather.ts";
 
 const referenceAt = 1894708800;
 
 for (const [state, layer, count] of [
-  ["available", Weather.available, 48],
-  ["stale", Weather.stale, 48],
-  ["partial", Weather.partial, 3],
-  ["unavailable", Weather.unavailable, 0],
+  ["available", DemoWeather.available, 48],
+  ["stale", DemoWeather.stale, 48],
+  ["partial", DemoWeather.partial, 3],
+  ["unavailable", DemoWeather.unavailable, 0],
 ] as const) {
   it.effect(`provides deterministic ${state} weather`, () =>
     Effect.gen(function* () {
@@ -85,7 +86,7 @@ it.effect("accepts the in-progress hour but rejects an ended hour at the snapsho
         ),
       ),
     ).toBe(true);
-  }).pipe(Effect.provide(Weather.available)),
+  }).pipe(Effect.provide(DemoWeather.available)),
 );
 
 it.effect("strictly rejects malformed weather boundaries, units, values and excess fields", () =>
@@ -109,5 +110,5 @@ it.effect("strictly rejects malformed weather boundaries, units, values and exce
           ),
         ),
       ).toBe(true);
-  }).pipe(Effect.provide(Weather.available)),
+  }).pipe(Effect.provide(DemoWeather.available)),
 );

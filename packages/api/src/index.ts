@@ -1,8 +1,9 @@
 import { Effect, Layer } from "effect";
-import { HttpRouter } from "effect/unstable/http";
 import { DeviceAuth } from "./auth.ts";
 import { Pipeline } from "./pipeline.ts";
-import { applicationLayer } from "./web.ts";
+// Hosting root owns this Web runtime and its disposal; this is not a service constructor.
+// oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports
+import { makeWebHandler } from "./web.ts";
 
 /** Vercel Functions hosting entrypoint: the Web Standard `fetch` export.
  * Vercel's Node.js runtime detects this `index` module by name and routes
@@ -25,9 +26,12 @@ const outcomes = Layer.unwrap(
 // The hosting root owns the runtime; web.ts supplies the application layer.
 const weather = Layer.unwrap(Pipeline.modeConfig.pipe(Effect.map(Pipeline.modeWeather)));
 
-const web = HttpRouter.toWebHandler(applicationLayer(outcomes, DeviceAuth.layer, weather), {
-  disableLogger: false,
-});
+const web = makeWebHandler(
+  { outcomes, auth: DeviceAuth.layer, weather },
+  {
+    disableLogger: false,
+  },
+);
 
 export const fetch = web.handler;
 

@@ -1,5 +1,7 @@
 # MatrixPortal S3 bring-up log
 
+This log preserves milestone observations, not a current tool runbook. See [ongoing diagnostics](README.md#ongoing-diagnostics) and [tool lifecycle/recovery commit](tool-history.md) for active tools and the retired issue #36 clients. The controlled TLS/framing server remains available for the open direct-origin gate below.
+
 ## Issue #41 — advancing countdowns and polling
 
 Status: owner-authorized deployment and physical acceptance passed on 2026-09-13.

@@ -15,8 +15,7 @@ import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { MbtaSource } from "../src/mbta-source.ts";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { ScheduledOutcomes } from "../src/scheduled-outcomes.ts";
-import { SnapshotApplication } from "../src/snapshot.ts";
-import { makeWebHandler } from "../src/web.ts";
+import { makeWebHandler, snapshotLayer } from "./helpers/application.ts";
 
 const key = "0123456789abcdef".repeat(4);
 
@@ -41,7 +40,7 @@ const outcomes = (transport: Transport) =>
 const client = (credential = key) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
-      SnapshotHandlersLive.pipe(Layer.provide(SnapshotApplication.layer), Layer.provide(auth)),
+      SnapshotHandlersLive.pipe(Layer.provide(snapshotLayer), Layer.provide(auth)),
       auth,
       HttpServer.layerServices,
       HttpApiMiddleware.layerClient(DeviceAuth.Service, ({ request, next }) =>
