@@ -26,24 +26,30 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = ne
   const handler = yield* HttpRouter.toHttpEffect(applicationLayer(outcomes, undefined, weather));
   const server = createServer();
   const pendingCloses = new Set<Promise<void>>();
+
   const trackClose = (resource: { once(event: "close", listener: () => void): void }) => {
     const closed = new Promise<void>((resolve) => resource.once("close", resolve));
     pendingCloses.add(closed);
     void closed.then(() => pendingCloses.delete(closed));
   };
+
   const bodies = new Set<IncomingMessage>();
+
   const trackBody = (body: IncomingMessage) => {
     bodies.add(body);
     trackClose(body);
     body.once("close", () => bodies.delete(body));
   };
+
   server.on("connection", trackClose);
   server.on("request", trackBody);
+
   const adapter = yield* NodeHttpServer.make(() => server, {
     host: "127.0.0.1",
     port,
     gracefulShutdownTimeout: "1 second",
   });
+
   yield* adapter.serve(handler);
   // Runs before the adapter's request-scope and application finalizers. Calling
   // close makes server.listening false immediately, so the adapter would skip
@@ -54,7 +60,9 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = ne
       const closed = new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
+
       server.closeAllConnections();
+
       // A response may already have finished while its upload remains unread.
       for (const body of bodies) body.destroy();
       await Promise.all([closed, ...pendingCloses]);
@@ -62,6 +70,7 @@ export const serve = Effect.fn("NodeServer.serve")(function* <E = never, EW = ne
       server.off("request", trackBody);
     }),
   );
+
   return adapter.address;
 });
 

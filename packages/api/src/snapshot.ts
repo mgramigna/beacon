@@ -19,18 +19,22 @@ export const layerWithWeather = Layer.effect(
     const allowance = yield* RequestAllowance.Allowance;
     const outcomes = yield* NormalizedOutcomes.Service;
     const weather = yield* Weather.Service;
+
     const zone = yield* DateTime.zoneMakeNamedEffect("America/New_York").pipe(
       Effect.mapError(() => new SnapshotUnavailable()),
     );
+
     return Service.of({
       get: Effect.fn("SnapshotApplication.get")(function* () {
         // Device authentication has already accepted the request; the instance-local
         // allowance gates all acquisition before any transit or weather work.
         yield* allowance.take;
+
         const [preparedTransit, preparedWeather] = yield* Effect.all(
           [outcomes.prepare(), weather.prepare()],
           { concurrency: "unbounded" },
         );
+
         const now = yield* DateTime.now;
         const referenceAt = Math.floor(DateTime.toEpochMillis(now) / 1000);
         // Selection is synchronous and pure: no upstream work or second clock after capture.
@@ -40,6 +44,7 @@ export const layerWithWeather = Layer.effect(
         // protection, supported-date cleanup) applies after the pure selection, using
         // that selection's final reference instant.
         yield* preparedTransit.commit();
+
         const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(
           {
             version: 1,
@@ -52,12 +57,15 @@ export const layerWithWeather = Layer.effect(
           },
           { onExcessProperty: "error" },
         ).pipe(Effect.mapError(() => new SnapshotUnavailable()));
+
         // Check the actual UTF-8 JSON budget without truncation or fabricated outcomes.
         const json = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(snapshot).pipe(
           Effect.mapError(() => new SnapshotUnavailable()),
         );
+
         if (new TextEncoder().encode(json).byteLength > 8192)
           return yield* new SnapshotUnavailable();
+
         return snapshot;
       }),
     });

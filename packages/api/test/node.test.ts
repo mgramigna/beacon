@@ -13,19 +13,23 @@ import { Snapshot } from "../src/schema.ts";
 import { FixtureTransport } from "../src/source-fixtures.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 interface ConfigOverrides {
   readonly PORT?: string;
   readonly DEVICE_KEY?: string | undefined;
   readonly MBTA_API_KEY?: string;
 }
+
 const config = (values: ConfigOverrides = {}) =>
   ConfigProvider.layer(ConfigProvider.fromUnknown({ PORT: "0", DEVICE_KEY: key, ...values }));
 
 const start = Effect.gen(function* () {
   const address = yield* serve();
+
   if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
   expect(address.hostname).toBe("127.0.0.1");
   expect(address.port).toBeGreaterThan(0);
+
   return { port: address.port, url: `http://127.0.0.1:${address.port}/v1/snapshot` };
 });
 
@@ -35,6 +39,7 @@ const request = (url: string, authenticated: boolean, cancel = false) =>
     const response = await fetch(url, {
       headers: authenticated ? { authorization: `Bearer ${key}` } : {},
     });
+
     try {
       return {
         status: response.status,
@@ -113,6 +118,7 @@ it.effect(
         const listener = yield* start;
         expect((yield* request(listener.url, true)).status).toBe(200);
         expect((yield* request(listener.url, true, true)).status).toBe(200);
+
         return listener;
       }).pipe(Effect.scoped, Effect.provide(config()));
 
@@ -130,6 +136,7 @@ it.effect("cleans up an incomplete upload before disposing the application", () 
     const events: string[] = [];
     const spy = vi.spyOn(http.Server.prototype, "listen");
     yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
     const outcomes = OfflineFixtures.layer.pipe(
       Layer.provide(
         Layer.effectDiscard(
@@ -137,12 +144,16 @@ it.effect("cleans up an incomplete upload before disposing the application", () 
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const address = yield* serve(outcomes);
+
       if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
       const server = spy.mock.contexts.at(-1);
+
       if (!(server instanceof http.Server)) return yield* Effect.die("Expected a Node server");
       server.once("close", () => events.push("listener closed"));
+
       const received = new Promise<void>((resolve) => {
         server.once("request", (body) => {
           expect(body.complete).toBe(false);
@@ -151,11 +162,13 @@ it.effect("cleans up an incomplete upload before disposing the application", () 
           resolve();
         });
       });
+
       // Keep client cleanup in the outer scope: only server shutdown may end this upload.
       const socket = yield* Effect.acquireRelease(
         Effect.sync(() => connect(address.port, "127.0.0.1")),
         (socket) => Effect.sync(() => socket.destroy()),
       ).pipe(Scope.provide(scope));
+
       socket.on("error", () => {});
       socket.resume();
       socket.write("POST /v1/snapshot HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\nx");
@@ -194,12 +207,14 @@ type HttpTransport = Parameters<typeof HttpClient.make>[0];
 /** Fixture transport with observable upstream call counts. */
 const countingFixture = () => {
   let calls = 0;
+
   const counted: HttpTransport = (request, url) =>
     Effect.tap(FixtureTransport.transport(request, url), () =>
       Effect.sync(() => {
         calls++;
       }),
     );
+
   return {
     layer: Layer.succeed(HttpClient.HttpClient, HttpClient.make(counted)),
     calls: () => calls,
@@ -212,8 +227,10 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(referenceAt * 1000);
       const upstream = countingFixture();
+
       const first = yield* Effect.gen(function* () {
         const address = yield* serve(Pipeline.fixtureOutcomes(upstream.layer));
+
         if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
         const url = `http://127.0.0.1:${address.port}/v1/snapshot`;
         const unauthorized = yield* request(url, false);
@@ -225,17 +242,21 @@ it.effect(
         expect(ok.cacheControl).toBe("no-store");
         const snapshot = yield* Schema.decodeUnknownEffect(Snapshot)(ok.body);
         expect(snapshot.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+
         // The evidence gate stays closed for V3-shaped fixture predictions:
         // scheduled fallback is served and honestly labeled.
         for (const outcome of Object.values(snapshot.services)) {
           expect(outcome.state).toBe("available");
+
           for (const departure of outcome.departures) expect(departure.source).toBe("scheduled");
         }
+
         const cold = upstream.calls();
         expect(cold).toBe(12); // 3 prediction scopes + 9 dated timetable scopes
         const warm = yield* request(url, true);
         expect(warm.status).toBe(200);
         expect(upstream.calls()).toBe(cold); // nothing due within the refresh ages
+
         return address.port;
       }).pipe(Effect.scoped, Effect.provide(config({ MBTA_API_KEY: "present-but-ignored" })));
 
@@ -243,6 +264,7 @@ it.effect(
       // listener restarts cleanly on the same port with fresh application state.
       yield* Effect.gen(function* () {
         const address = yield* serve(Pipeline.fixtureOutcomes(upstream.layer));
+
         if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
         expect(address.port).toBe(first);
         expect((yield* request(`http://127.0.0.1:${address.port}/v1/snapshot`, true)).status).toBe(
@@ -262,6 +284,7 @@ it.effect("explicit live mode serves the real Config-backed adapter offline", ()
     const upstream = countingFixture();
     yield* Effect.gen(function* () {
       const address = yield* serve(Pipeline.liveOutcomes(upstream.layer));
+
       if (address._tag !== "TcpAddress") return yield* Effect.die("Expected a TCP listener");
       const url = `http://127.0.0.1:${address.port}/v1/snapshot`;
       const ok = yield* request(url, true);
@@ -277,10 +300,12 @@ it.effect("live mode fails closed before opening the listener when MBTA_API_KEY 
   Effect.gen(function* () {
     const spy = vi.spyOn(http.Server.prototype, "listen");
     yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
     const noUpstream = Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make(() => Effect.die("no upstream during configuration")),
     );
+
     const error = yield* serve(Pipeline.liveOutcomes(noUpstream)).pipe(Effect.scoped, Effect.flip);
     expect(error._tag).toBe("MbtaSource.ConfigurationError");
     expect(spy.mock.calls).toHaveLength(0);
@@ -294,10 +319,12 @@ for (const mbtaKey of ["", "   ", "ключ"] as const) {
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("no upstream during configuration")),
       );
+
       const error = yield* serve(Pipeline.liveOutcomes(noUpstream)).pipe(
         Effect.scoped,
         Effect.flip,
       );
+
       expect(error._tag).toBe("MbtaSource.ConfigurationError");
     }).pipe(Effect.provide(config({ MBTA_API_KEY: mbtaKey }))),
   );

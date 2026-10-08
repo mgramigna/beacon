@@ -5,12 +5,17 @@ import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { Weather } from "../src/weather.ts";
 
 const start = Date.parse("2030-01-15T12:00:00Z") / 1000;
+
 const pointUrl = "https://api.weather.gov/points/42.1,-71.2";
+
 const hourlyUrl = "https://api.weather.gov/gridpoints/BOX/70,76/forecast/hourly";
+
 const otherHourlyUrl = "https://api.weather.gov/gridpoints/BOX/71,77/forecast/hourly";
+
 type Transport = Parameters<typeof HttpClient.make>[0];
 
 const points = (forecastHourly = hourlyUrl) => ({ properties: { forecastHourly } });
+
 const forecast = (
   options: {
     readonly at?: number;
@@ -20,6 +25,7 @@ const forecast = (
   } = {},
 ) => {
   const at = options.at ?? start;
+
   return {
     properties: {
       updateTime: options.updateTime ?? new Date((at - 600) * 1000).toISOString(),
@@ -41,12 +47,14 @@ const forecast = (
     },
   };
 };
+
 const response = <Body>(
   request: Parameters<Transport>[0],
   body: Body,
   headers: Record<string, string> = {},
 ) =>
   HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status: 200, headers }));
+
 const setup = (transport: Transport) =>
   Weather.layerWithOptions({
     latitude: 42.1,
@@ -59,22 +67,27 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
     readonly url: string;
     readonly headers: Readonly<Record<string, string>>;
   }> = [];
+
   const transport: Transport = (request, url) =>
     Effect.sync(() => {
       requests.push({ url: url.href, headers: request.headers });
+
       return response(request, url.href === pointUrl ? points() : forecast(), {
         "cache-control": "max-age=60",
       });
     });
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
+
     const prepared = yield* Effect.all(
       Array.from({ length: 5 }, () => weather.prepare()),
       {
         concurrency: "unbounded",
       },
     );
+
     const first = prepared[0]?.select(start);
     expect(first?.state).toBe("available");
     expect(first?.checkedAt).toBe(start);
@@ -107,11 +120,14 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
 it.effect("normalizes discovery coordinates to NWS four-decimal precision", () => {
   const canonicalPointUrl = "https://api.weather.gov/points/42.3492,-71.1496";
   const urls: Array<string> = [];
+
   const transport: Transport = (request, url) =>
     Effect.sync(() => {
       urls.push(url.href);
+
       return response(request, url.href === canonicalPointUrl ? points() : forecast());
     });
+
   const layer = Weather.layerWithOptions({
     latitude: 42.349217,
     longitude: -71.149564,
@@ -131,6 +147,7 @@ it.effect("normalizes discovery coordinates to NWS four-decimal precision", () =
 it.effect("uses exact stale and expiry boundaries and exhausts forecast periods", () => {
   const transport: Transport = (request, url) =>
     Effect.succeed(response(request, url.href === pointUrl ? points() : forecast()));
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -149,13 +166,16 @@ for (const [name, transition] of [
 ] as const) {
   it.effect(`keeps UTC forecast periods ordered across ${name}`, () => {
     const body = forecast({ at: transition });
+
     const transport: Transport = (request, url) =>
       Effect.succeed(response(request, url.href === pointUrl ? points() : body));
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(transition * 1000);
       const weather = yield* Weather.Service;
       const selected = (yield* weather.prepare()).select(transition);
       expect(selected.periods).toHaveLength(48);
+
       for (const [index, item] of selected.periods.entries()) {
         expect(item.startAt).toBe(transition + index * 3600);
         expect(item.endAt).toBe(item.startAt + 3600);
@@ -166,11 +186,14 @@ for (const [name, transition] of [
 
 it.effect("honors provider cache guidance beyond the nominal refresh", () => {
   let forecastCalls = 0;
+
   const transport: Transport = (request, url) => {
     if (url.href === pointUrl) return Effect.succeed(response(request, points()));
     forecastCalls++;
+
     return Effect.succeed(response(request, forecast(), { "cache-control": "max-age=3600" }));
   };
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -187,8 +210,10 @@ it.effect("honors provider cache guidance beyond the nominal refresh", () => {
 it.effect("becomes unavailable exactly when forecast periods are exhausted", () => {
   const shortForecast = forecast();
   shortForecast.properties.periods = shortForecast.properties.periods.slice(0, 2);
+
   const transport: Transport = (request, url) =>
     Effect.succeed(response(request, url.href === pointUrl ? points() : shortForecast));
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -205,7 +230,9 @@ it.effect("becomes unavailable exactly when forecast periods are exhausted", () 
 it.effect("rejects missing, gapped, and malformed forecast temporal data", () => {
   const valid = forecast();
   const second = valid.properties.periods[1];
+
   if (second === undefined) throw new Error("forecast fixture requires a second period");
+
   const malformedBodies: ReadonlyArray<unknown> = [
     { properties: { updateTime: valid.properties.updateTime } },
     {
@@ -236,16 +263,21 @@ it.effect("rejects missing, gapped, and malformed forecast temporal data", () =>
   return Effect.gen(function* () {
     for (const body of malformedBodies) {
       let forecastCalls = 0;
+
       const transport: Transport = (request, url) => {
         if (url.href === pointUrl) return Effect.succeed(response(request, points()));
         forecastCalls++;
+
         return Effect.succeed(response(request, body));
       };
+
       const outcome = yield* Effect.gen(function* () {
         yield* TestClock.setTime(start * 1000);
         const weather = yield* Weather.Service;
+
         return (yield* weather.prepare()).select(start);
       }).pipe(Effect.provide(setup(transport)));
+
       expect(outcome.state).toBe("unavailable");
       expect(outcome.periods).toEqual([]);
       expect(forecastCalls).toBe(1);
@@ -256,15 +288,19 @@ it.effect("rejects missing, gapped, and malformed forecast temporal data", () =>
 it.effect("retains malformed refreshes, preserves null, then becomes stale and unavailable", () => {
   let malformed = false;
   let calls = 0;
+
   const transport: Transport = (request, url) =>
     Effect.sync(() => {
       calls++;
+
       if (url.href === pointUrl) return response(request, points());
+
       return response(
         request,
         malformed ? forecast({ temperatureUnit: "C" }) : forecast({ precipitation: null }),
       );
     });
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -293,20 +329,26 @@ it.effect("recovers after failure and periodically rediscovers a changed mapping
   let discovery = 0;
   let failing = false;
   const urls: string[] = [];
+
   const transport: Transport = (request, url) => {
     urls.push(url.href);
+
     if (failing)
       return Effect.succeed(
         HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
       );
+
     if (url.href === pointUrl) {
       discovery++;
+
       return Effect.succeed(
         response(request, points(discovery === 1 ? hourlyUrl : otherHourlyUrl)),
       );
     }
+
     return Effect.succeed(response(request, forecast({ at: start + (discovery - 1) * 86400 })));
   };
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -331,18 +373,24 @@ it.effect("bounds hung discovery and hung forecast separately at eight seconds",
   Effect.gen(function* () {
     for (const hung of ["discovery", "forecast"] as const) {
       const urls: string[] = [];
+
       const transport: Transport = (request, url) => {
         urls.push(url.href);
+
         if (hung === "discovery" || url.href === hourlyUrl) return Effect.never;
+
         return Effect.succeed(response(request, points()));
       };
+
       const outcome = yield* Effect.gen(function* () {
         yield* TestClock.setTime(start * 1000);
         const weather = yield* Weather.Service;
         const fiber = yield* Effect.forkChild(weather.prepare());
         yield* TestClock.adjust("8 seconds");
+
         return (yield* Fiber.join(fiber)).select(start + 8);
       }).pipe(Effect.provide(setup(transport)));
+
       expect(outcome.state).toBe("unavailable");
       expect(outcome.periods).toEqual([]);
       expect(urls).toEqual(hung === "discovery" ? [pointUrl] : [pointUrl, hourlyUrl]);
@@ -353,13 +401,16 @@ it.effect("bounds hung discovery and hung forecast separately at eight seconds",
 it.effect("exhausts transient retries, observes cooldown, and recovers", () => {
   let failing = true;
   let forecastCalls = 0;
+
   const transport: Transport = (request, url) => {
     if (url.href === pointUrl) return Effect.succeed(response(request, points()));
     forecastCalls++;
+
     return failing
       ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })))
       : Effect.succeed(response(request, forecast()));
   };
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(start * 1000);
     const weather = yield* Weather.Service;
@@ -381,15 +432,19 @@ it.effect("exhausts transient retries, observes cooldown, and recovers", () => {
 
 it.effect("rejects unsafe configuration before making a provider request", () => {
   let calls = 0;
+
   const transport: Transport = (request) => {
     calls++;
+
     return Effect.succeed(response(request, points()));
   };
+
   const invalid = Weather.layerWithOptions({
     latitude: 91,
     longitude: -71.2,
     userAgent: "Beacon",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))));
+
   return Effect.gen(function* () {
     const exit = yield* Effect.exit(Weather.Service.pipe(Effect.provide(invalid)));
     expect(exit._tag).toBe("Failure");

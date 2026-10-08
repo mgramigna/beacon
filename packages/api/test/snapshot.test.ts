@@ -13,17 +13,23 @@ import { NormalizedOutcomesFixture } from "./helpers/normalized-outcomes.ts";
 import { makeWebHandler } from "../src/web.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 const auth = DeviceAuth.layer.pipe(
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: key }))),
 );
+
 const winter = 1894708800; // 2030-01-15T12:00:00Z
+
 const summer = 1910347200; // 2030-07-15T12:00:00Z
+
 const empty: ServiceOutcome = { state: "empty", reasons: [], departures: [] };
+
 const unavailable: ServiceOutcome = {
   state: "unavailable",
   reasons: ["realtime_unavailable", "lookup_failed"],
   departures: [],
 };
+
 const departure = (source: Departure["source"], at = winter): Departure => ({
   source,
   departureAt: at + 60,
@@ -31,6 +37,7 @@ const departure = (source: Departure["source"], at = winter): Departure => ({
   validUntil: at + (source === "scheduled" ? 86300 : 20),
   flags: ["stale", "delayed_uncertain"],
 });
+
 const available = (at = winter): ServiceOutcome => ({
   state: "available",
   reasons: [
@@ -44,11 +51,13 @@ const available = (at = winter): ServiceOutcome => ({
   ],
   departures: [departure("predicted", at), departure("estimated", at), departure("scheduled", at)],
 });
+
 const mixed: ServiceOutcomes = {
   green_b_inbound: available(),
   green_b_outbound: empty,
   "65_inbound": unavailable,
 };
+
 const allUnavailable: ServiceOutcomes = {
   green_b_inbound: unavailable,
   green_b_outbound: unavailable,
@@ -59,6 +68,7 @@ const handlers = SnapshotHandlersLive.pipe(
   Layer.provide(SnapshotApplication.layer),
   Layer.provide(auth),
 );
+
 const clientWithCredential = (credential: string | undefined) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
@@ -74,7 +84,9 @@ const clientWithCredential = (credential: string | undefined) =>
       ),
     ]),
   );
+
 const client = clientWithCredential(`Bearer ${key}`);
+
 const headers = { authorization: `Bearer ${key}` };
 
 for (const [name, instant, offset] of [
@@ -107,7 +119,9 @@ for (const boundary of ["departure", "eligibility"] as const) {
       validUntil: winter + (boundary === "eligibility" ? 2 : 120),
       flags: [],
     };
+
     const selectedAt: number[] = [];
+
     return Effect.gen(function* () {
       yield* TestClock.setTime((winter - 5) * 1000);
       const api = yield* client;
@@ -123,10 +137,12 @@ for (const boundary of ["departure", "eligibility"] as const) {
       Effect.provide(
         NormalizedOutcomesFixture.testLayerWithSelect((referenceAt) => {
           selectedAt.push(referenceAt);
+
           const eligible =
             boundary === "departure"
               ? candidate.departureAt >= referenceAt
               : candidate.validUntil > referenceAt;
+
           return {
             ...allUnavailable,
             green_b_inbound: eligible
@@ -203,6 +219,7 @@ for (const value of [
           ),
         ),
       );
+
       expect(Exit.isFailure(result)).toBe(true);
       expect(JSON.stringify(result)).not.toContain("secret-marker");
     }).pipe(Effect.provide(NormalizedOutcomesFixture.testLayer(mixed))),
@@ -225,9 +242,11 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
       "green_b_inbound",
       "green_b_outbound",
     ]);
+
     for (const outcome of Object.values(body.services)) {
       expect(Object.keys(outcome).sort()).toEqual(["departures", "reasons", "state"]);
       expect(outcome.departures).toHaveLength(3);
+
       for (const d of outcome.departures)
         expect(Object.keys(d).sort()).toEqual([
           "departureAt",
@@ -237,6 +256,7 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
           "validatedAt",
         ]);
     }
+
     for (const forbidden of [
       key,
       "headsign",
@@ -264,6 +284,7 @@ it.effect("maximum populated serialized snapshot is compact and has only wire fi
 it.effect("maximum permitted combined payload passes the application encoder within budget", () =>
   Effect.gen(function* () {
     const minimum = -8_640_000_000_000;
+
     const maximalDeparture = {
       departureAt: minimum,
       source: "estimated" as const,
@@ -271,6 +292,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
       validUntil: minimum,
       flags: ["delayed_uncertain", "stale"] as const,
     };
+
     const maximalOutcome = {
       state: "available" as const,
       reasons: [
@@ -284,13 +306,16 @@ it.effect("maximum permitted combined payload passes the application encoder wit
       ] as const,
       departures: Array.from({ length: 3 }, () => maximalDeparture),
     };
+
     const maximalServices = {
       green_b_inbound: maximalOutcome,
       green_b_outbound: maximalOutcome,
       "65_inbound": maximalOutcome,
     };
+
     const maximum = 8_640_000_000_000;
     const weatherStart = maximum - 48 * 3600;
+
     const maximalWeather = {
       state: "available" as const,
       provider: "nws" as const,
@@ -305,15 +330,18 @@ it.effect("maximum permitted combined payload passes the application encoder wit
         precipitation: null,
       })),
     };
+
     const maximalWeatherLayer = Layer.succeed(Weather.Service, {
       prepare: () => Effect.succeed({ select: () => maximalWeather }),
     });
+
     const maximalHandlers = SnapshotHandlersLive.pipe(
       Layer.provide(SnapshotApplication.layerWithWeather),
       Layer.provide(NormalizedOutcomesFixture.testLayer(maximalServices)),
       Layer.provide(maximalWeatherLayer),
       Layer.provide(auth),
     );
+
     const maximalClient = HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
       Effect.provide([
         maximalHandlers,
@@ -351,6 +379,7 @@ const validSnapshot = {
     periods: [],
   },
 };
+
 const invalidSnapshots: ReadonlyArray<readonly [string, unknown]> = [
   ["version missing", { clock: validSnapshot.clock, services: mixed }],
   ["unsupported version", { ...validSnapshot, version: 2 }],
@@ -373,6 +402,7 @@ const invalidSnapshots: ReadonlyArray<readonly [string, unknown]> = [
     { ...validSnapshot, services: { green_b_inbound: empty, green_b_outbound: empty } },
   ],
 ];
+
 for (const [name, value] of invalidSnapshots)
   it.effect(`schema rejects ${name}`, () =>
     Effect.gen(function* () {
@@ -397,6 +427,7 @@ const invalidDepartures: unknown[] = [
   { ...departure("predicted"), flags: ["stale", "stale"] },
   { ...departure("predicted"), flags: ["stale", "delayed_uncertain", "stale"] },
 ];
+
 it.effect("departure schema rejects missing fields, invalid timestamps and vocabulary", () =>
   Effect.gen(function* () {
     for (const value of invalidDepartures)
@@ -405,6 +436,7 @@ it.effect("departure schema rejects missing fields, invalid timestamps and vocab
       );
   }),
 );
+
 it.effect("outcome schema enforces states, reason vocabulary and array bounds", () =>
   Effect.gen(function* () {
     for (const value of [
@@ -430,6 +462,7 @@ it.effect("invalid adapter output fails the whole request without leaking unknow
     ...mixed,
     green_b_inbound: { ...available(), headsign: "private-upstream-marker", token: key },
   };
+
   return Effect.gen(function* () {
     const api = yield* client;
     const response = yield* api.snapshot.get({ responseMode: "response-only" });
@@ -467,7 +500,9 @@ it("Web adapter smoke consumes its response before disposal", async () => {
   const outcomes = Layer.succeed(NormalizedOutcomes.Service, {
     prepare: () => Effect.succeed({ select: () => allUnavailable, commit: () => Effect.void }),
   });
+
   const web = makeWebHandler(outcomes, auth);
+
   try {
     const response = await web.handler(new Request("http://localhost/v1/snapshot", { headers }));
     const text = await response.text();

@@ -24,26 +24,34 @@ import { Weather } from "../src/weather.ts";
  */
 
 const key = "0123456789abcdef".repeat(4);
+
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000; // Boston 07:00 EST
+
 interface ConfigOverrides {
   readonly MBTA_API_KEY?: string;
 }
+
 const config = (extra: ConfigOverrides = {}) =>
   ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: key, ...extra }));
+
 const auth = DeviceAuth.layer.pipe(Layer.provide(config()));
+
 type Transport = Parameters<typeof HttpClient.make>[0];
 
 /** Fixture transport with observable upstream call and conditional counts. */
 const countingFixture = () => {
   let calls = 0;
   let conditional = 0;
+
   const counted: Transport = (request, url) =>
     Effect.tap(FixtureTransport.transport(request, url), () =>
       Effect.sync(() => {
         calls++;
+
         if (request.headers["if-modified-since"] !== undefined) conditional++;
       }),
     );
+
   return {
     layer: Layer.succeed(HttpClient.HttpClient, HttpClient.make(counted)),
     calls: () => calls,
@@ -78,6 +86,7 @@ const client = <A, E, R, EW = never>(
 
 const fixtureApp = () => {
   const upstream = countingFixture();
+
   return { upstream, app: client(Pipeline.fixtureOutcomes(upstream.layer), key) };
 };
 
@@ -97,6 +106,7 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
     expect(body.weather.state).toBe("available");
     expect(body.weather.periods).toHaveLength(48);
+
     for (const outcome of Object.values(body.services)) {
       // Ordinary V3-shaped predictions stay unresolved at the evidence gate:
       // the real pipeline serves scheduled fallback and says so.
@@ -107,12 +117,14 @@ it.effect("serves the real pipeline over the fixture transport and needs no MBTA
         "scheduled",
       ]);
       expect(outcome.departures).toHaveLength(3);
+
       for (const departure of outcome.departures) {
         expect(departure.source).toBe("scheduled");
         expect(departure.departureAt).toBeGreaterThanOrEqual(referenceAt);
         expect(departure.departureAt).toBeLessThanOrEqual(referenceAt + 5400);
       }
     }
+
     const cold = upstream.calls();
     expect(cold).toBe(12); // 3 prediction scopes + 9 dated timetable scopes
 
@@ -138,6 +150,7 @@ for (const [state, weather, periodCount] of [
       expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
       expect(body.weather.state).toBe(state);
       expect(body.weather.periods).toHaveLength(periodCount);
+
       // Weather degradation never contaminates independently useful transit.
       for (const outcome of Object.values(body.services)) expect(outcome.state).toBe("available");
     }),
@@ -146,8 +159,10 @@ for (const [state, weather, periodCount] of [
 
 it.effect("serves normalized simulated NWS data through the authenticated API", () => {
   let weatherCalls = 0;
+
   const weatherTransport: Transport = (request, url) => {
     weatherCalls++;
+
     const body = url.pathname.startsWith("/points/")
       ? {
           properties: {
@@ -171,15 +186,18 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
             })),
           },
         };
+
     return Effect.succeed(
       HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status: 200 })),
     );
   };
+
   const nws = Weather.layerWithOptions({
     latitude: 42.1,
     longitude: -71.2,
     userAgent: "Beacon acceptance (test@example.com)",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(weatherTransport))));
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const upstream = countingFixture();
@@ -190,6 +208,7 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
     expect(first.weather.sourceUpdatedAt).toBe(referenceAt - 600);
     expect(first.weather.periods[1]?.precipitation).toBeNull();
     expect(weatherCalls).toBe(2);
+
     for (const outcome of Object.values(first.services)) expect(outcome.state).toBe("available");
     yield* api.snapshot.get();
     expect(weatherCalls).toBe(2);
@@ -198,11 +217,13 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
 
 it.effect("bounds a cold hung weather acquisition without losing transit or clock", () => {
   const hungTransport: Transport = () => Effect.never;
+
   const hungWeather = Weather.layerWithOptions({
     latitude: 42.1,
     longitude: -71.2,
     userAgent: "Beacon acceptance (test@example.com)",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(hungTransport))));
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const upstream = countingFixture();
@@ -214,6 +235,7 @@ it.effect("bounds a cold hung weather acquisition without losing transit or cloc
     expect(body.clock).toEqual({ referenceAt: referenceAt + 8, utcOffsetSeconds: -18000 });
     expect(body.weather.state).toBe("unavailable");
     expect(body.weather.periods).toEqual([]);
+
     for (const outcome of Object.values(body.services)) expect(outcome.state).toBe("available");
   });
 });
@@ -227,10 +249,12 @@ it.effect("revalidates cached timetable pages conditionally after the refresh ag
     expect(upstream.conditional()).toBe(0);
     yield* TestClock.adjust("1 hour");
     const later = yield* api.snapshot.get();
+
     for (const outcome of Object.values(later.services)) {
       expect(outcome.state).toBe("available");
       expect(outcome.departures).toHaveLength(3);
     }
+
     // Predictions re-read fresh (no representation validator); every timetable
     // page revalidates against its exact cached representation with a 304.
     expect(upstream.calls()).toBe(24);
@@ -244,11 +268,13 @@ it.effect("rejects excess authenticated polling before any upstream work", () =>
     const { upstream, app } = fixtureApp();
     const api = yield* app;
     expect((yield* api.snapshot.get()).clock.referenceAt).toBe(referenceAt);
+
     const burst = yield* Effect.forEach(
       [1, 2, 3, 4],
       () => api.snapshot.get({ responseMode: "response-only" }),
       { concurrency: "unbounded" },
     );
+
     const rejected = burst.filter((response) => response.status === 429);
     expect(rejected).toHaveLength(1);
     expect(Number(rejected[0]?.headers["retry-after"] ?? 0)).toBeGreaterThanOrEqual(1);
@@ -263,10 +289,12 @@ it.effect("authentication and allowance run before weather preparation", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     let preparations = 0;
+
     const observed = Layer.succeed(Weather.Service, {
       prepare: Effect.fn("ObservedWeather.prepare")(() =>
         Effect.sync(() => {
           preparations++;
+
           return {
             select: (at: number) => ({
               state: "unavailable" as const,
@@ -280,14 +308,17 @@ it.effect("authentication and allowance run before weather preparation", () =>
         }),
       ),
     });
+
     const upstream = countingFixture();
     const denied = yield* client(Pipeline.fixtureOutcomes(upstream.layer), undefined, observed);
     expect((yield* denied.snapshot.get({ responseMode: "response-only" })).status).toBe(401);
     expect(preparations).toBe(0);
     const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, observed);
+
     const responses = yield* Effect.forEach([1, 2, 3, 4, 5], () =>
       api.snapshot.get({ responseMode: "response-only" }),
     );
+
     expect(responses.filter((response) => response.status === 429)).toHaveLength(1);
     expect(preparations).toBe(4);
   }),
@@ -300,6 +331,7 @@ it.effect("engine scenario demonstrates dated prediction rules V3 cannot establi
     const api = yield* client(Pipeline.engineOutcomes(upstream.layer), key);
     const body = yield* api.snapshot.get();
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+
     for (const outcome of Object.values(body.services)) {
       expect(outcome.state).toBe("available");
       // Predictions win their matching scheduled events; other gaps inside the
@@ -308,6 +340,7 @@ it.effect("engine scenario demonstrates dated prediction rules V3 cannot establi
       expect(outcome.departures).toHaveLength(3);
       expect(outcome.departures.filter((d) => d.source === "predicted")).toHaveLength(2);
       expect(outcome.departures.filter((d) => d.source === "scheduled")).toHaveLength(1);
+
       for (const [index, departure] of outcome.departures.entries()) {
         if (index > 0)
           expect(departure.departureAt).toBeGreaterThan(
@@ -321,6 +354,7 @@ it.effect("engine scenario demonstrates dated prediction rules V3 cannot establi
 it.effect("all services empty upstream still returns 200 with a useful clock", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const empty: Transport = (request) =>
       Effect.succeed(
         HttpClientResponse.fromWeb(
@@ -328,14 +362,17 @@ it.effect("all services empty upstream still returns 200 with a useful clock", (
           new Response(JSON.stringify({ data: [], links: { next: null } }), { status: 200 }),
         ),
       );
+
     const api = yield* client(
       Pipeline.liveOutcomes(Layer.succeed(HttpClient.HttpClient, HttpClient.make(empty))).pipe(
         Layer.provide(config({ MBTA_API_KEY: "synthetic-mbta-key" })),
       ),
       key,
     );
+
     const body = yield* api.snapshot.get();
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
+
     for (const outcome of Object.values(body.services)) {
       expect(outcome).toEqual({ state: "empty", reasons: [], departures: [] });
     }
@@ -345,15 +382,19 @@ it.effect("all services empty upstream still returns 200 with a useful clock", (
 it.effect("all services unavailable upstream still returns 200 with a useful clock", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const failing: Transport = (request) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 500 })));
+
     const api = yield* client(
       Pipeline.liveOutcomes(Layer.succeed(HttpClient.HttpClient, HttpClient.make(failing))).pipe(
         Layer.provide(config({ MBTA_API_KEY: "synthetic-mbta-key" })),
       ),
       key,
     );
+
     const body = yield* api.snapshot.get();
+
     for (const outcome of Object.values(body.services)) {
       expect(outcome.state).toBe("unavailable");
       expect([...outcome.reasons].sort()).toEqual(["lookup_failed", "realtime_unavailable"]);

@@ -19,12 +19,15 @@ export const applicationLayer = <E, EW = never>(
     Layer.provide(outcomes),
     Layer.provide(weather),
   );
+
   const handlers = SnapshotHandlersLive.pipe(Layer.provide(snapshot), Layer.provide(auth));
+
   const application = HttpApiBuilder.layer(SnapshotApi, { openapiPath: "/openapi.json" }).pipe(
     Layer.merge(HttpApiSwagger.layer(SnapshotApi, { path: "/docs" })),
     Layer.provide(handlers),
     Layer.provide(HttpServer.layerServices),
   );
+
   return application;
 };
 

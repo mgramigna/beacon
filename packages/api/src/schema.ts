@@ -7,6 +7,7 @@ const UnixSeconds = Schema.Int.check(
   description:
     "Integer seconds since the Unix epoch (UTC), not milliseconds; within JavaScript Date's representable range.",
 });
+
 export const Departure = Schema.Struct({
   departureAt: UnixSeconds.annotateKey({
     description:
@@ -35,6 +36,7 @@ export const Departure = Schema.Struct({
   description:
     "One eligible boarding departure at a fixed service's concrete stop, with explicit source and validation lifetime.",
 });
+
 export interface Departure extends Schema.Schema.Type<typeof Departure> {}
 
 export const ServiceOutcome = Schema.Struct({
@@ -90,6 +92,7 @@ export const ServiceOutcome = Schema.Struct({
       { state: "unavailable", reasons: ["realtime_unavailable", "lookup_failed"], departures: [] },
     ],
   });
+
 export interface ServiceOutcome extends Schema.Schema.Type<typeof ServiceOutcome> {}
 
 export const ServiceOutcomes = Schema.Struct({
@@ -107,6 +110,7 @@ export const ServiceOutcomes = Schema.Struct({
   description:
     "All three fixed services near Washington Street, Boston. Keys denote route/boarding-stop/direction combinations, not whole routes or parent stations. Each service can degrade independently.",
 });
+
 export interface ServiceOutcomes extends Schema.Schema.Type<typeof ServiceOutcomes> {}
 
 export const WeatherPeriod = Schema.Struct({
@@ -132,6 +136,7 @@ export const WeatherPeriod = Schema.Struct({
     ),
   )
   .annotate({ identifier: "WeatherPeriod" });
+
 export interface WeatherPeriod extends Schema.Schema.Type<typeof WeatherPeriod> {}
 
 export const WeatherOutcome = Schema.Struct({
@@ -166,6 +171,7 @@ export const WeatherOutcome = Schema.Struct({
   .check(
     Schema.makeFilter((weather) => {
       if ((weather.state === "unavailable") !== (weather.periods.length === 0)) return false;
+
       return weather.periods.every(
         (period, index) => index === 0 || weather.periods[index - 1]?.endAt === period.startAt,
       );
@@ -176,6 +182,7 @@ export const WeatherOutcome = Schema.Struct({
     description:
       "Independent deterministic NWS weather outcome. Optional fields are unknown when absent; nullable precipitation is unknown when null.",
   });
+
 export interface WeatherOutcome extends Schema.Schema.Type<typeof WeatherOutcome> {}
 
 export const Snapshot = Schema.Struct({
@@ -204,10 +211,14 @@ export const Snapshot = Schema.Struct({
     Schema.makeFilter((snapshot) => {
       const { referenceAt } = snapshot.clock;
       const { weather } = snapshot;
+
       if (weather.checkedAt > referenceAt) return false;
+
       if (weather.sourceUpdatedAt !== undefined && weather.sourceUpdatedAt > weather.checkedAt)
         return false;
+
       if (weather.state !== "unavailable" && weather.expiresAt <= referenceAt) return false;
+
       return weather.periods.every((period) => period.endAt > referenceAt);
     }),
   )
@@ -280,6 +291,7 @@ export const Snapshot = Schema.Struct({
       },
     ],
   });
+
 export interface Snapshot extends Schema.Schema.Type<typeof Snapshot> {}
 
 export class SnapshotUnavailable extends Schema.TaggedError<SnapshotUnavailable>()(

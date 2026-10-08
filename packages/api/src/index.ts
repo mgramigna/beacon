@@ -21,10 +21,14 @@ const outcomes = Layer.unwrap(
     Effect.map(Pipeline.modeOutcomes),
   ),
 );
+
 // The hosting root owns the runtime; web.ts supplies the application layer.
 const weather = Layer.unwrap(Pipeline.modeConfig.pipe(Effect.map(Pipeline.modeWeather)));
+
 const web = HttpRouter.toWebHandler(applicationLayer(outcomes, DeviceAuth.layer, weather), {
   disableLogger: false,
 });
+
 export const fetch = web.handler;
+
 export const dispose = web.dispose;

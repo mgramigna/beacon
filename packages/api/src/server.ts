@@ -16,5 +16,6 @@ import { Pipeline } from "./pipeline.ts";
 Effect.gen(function* () {
   const mode = yield* Pipeline.modeConfig;
   yield* Effect.log(Pipeline.modeDescription(mode));
+
   return yield* Layer.launch(serverLayer(Pipeline.modeOutcomes(mode), Pipeline.modeWeather(mode)));
 }).pipe(NodeRuntime.runMain);

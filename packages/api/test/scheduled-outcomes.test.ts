@@ -19,12 +19,17 @@ import { SnapshotApplication } from "../src/snapshot.ts";
 import { makeWebHandler } from "../src/web.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
+
 const auth = DeviceAuth.layer.pipe(Layer.provide(config));
+
 type Transport = Parameters<typeof HttpClient.make>[0];
+
 const outcomes = (transport: Transport) =>
   ScheduledOutcomes.layer.pipe(
     Layer.provide(MbtaSource.layer),
@@ -32,6 +37,7 @@ const outcomes = (transport: Transport) =>
     Layer.provide(IdentityEvidence.v3Gate),
     Layer.provide(config),
   );
+
 const client = (credential = key) =>
   HttpApiTest.groups(SnapshotApi, ["snapshot"]).pipe(
     Effect.provide([
@@ -43,11 +49,14 @@ const client = (credential = key) =>
       ),
     ]),
   );
+
 const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+
 const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
   );
+
 // Synthetic public V3 serializer inputs: predictions deliberately have NO service-day proof.
 function record(url: URL, trip: string, at: number, attributes: JsonObject = {}) {
   return {
@@ -67,10 +76,12 @@ function record(url: URL, trip: string, at: number, attributes: JsonObject = {})
     },
   };
 }
+
 const isToday = (url: URL) => url.searchParams.get("filter[date]") === "2030-01-15";
 
 it.effect("authenticates before real-adapter work and preserves v1/body budget", () => {
   const requests: URL[] = [];
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const unauthorized = yield* client("f".repeat(64));
@@ -83,6 +94,7 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
     expect(body.version).toBe(1);
     expect(body.clock).toEqual({ referenceAt, utcOffsetSeconds: -18000 });
     expect(new TextEncoder().encode(JSON.stringify(body)).byteLength).toBeLessThanOrEqual(8192);
+
     for (const service of Object.values(body.services)) {
       expect(service.state).toBe("available");
       expect(service.reasons).toEqual(["scheduled", "realtime_unavailable"]);
@@ -96,8 +108,10 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
         },
       ]);
     }
+
     expect(requests).toHaveLength(12);
     expect(requests.slice(0, 3).map((url) => url.pathname)).toEqual(Array(3).fill("/predictions"));
+
     for (const stop of ["70120", "70121", "1272"]) {
       expect(
         requests.flatMap((url) =>
@@ -107,6 +121,7 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
         ),
       ).toEqual(["2030-01-14", "2030-01-15", "2030-01-16"]);
     }
+
     expect(
       requests.every((url) => ![...url.searchParams.keys()].some((key) => key.includes("time"))),
     ).toBe(true);
@@ -114,6 +129,7 @@ it.effect("authenticates before real-adapter work and preserves v1/body budget",
     Effect.provide(
       outcomes((request, url) => {
         requests.push(url);
+
         return reply(request, page(isToday(url) ? [record(url, "trip", referenceAt + 60)] : []));
       }),
     ),
@@ -162,6 +178,7 @@ for (const prediction of ["positive", "cancelled", "added", "no-data"] as const)
       yield* TestClock.setTime(referenceAt * 1000);
       const api = yield* client();
       const body = yield* api.snapshot.get();
+
       for (const service of Object.values(body.services)) {
         expect(service.state).toBe("available");
         expect(service.departures.map((d) => d.source)).toEqual(["scheduled"]);
@@ -220,7 +237,9 @@ it.effect(
       Effect.provide(
         outcomes((request, url) => {
           const stop = url.searchParams.get("filter[stop]");
+
           if (isToday(url) && stop !== "70120") return reply(request, {}, 503);
+
           return reply(
             request,
             page(
@@ -250,6 +269,7 @@ for (const kind of ["malformed", "scope", "identity", "unknown", "prediction"] a
               request,
               page(url.pathname === "/predictions" ? [record(url, "undated", referenceAt)] : []),
             );
+
           const bad = record(
             url,
             "bad",
@@ -262,6 +282,7 @@ for (const kind of ["malformed", "scope", "identity", "unknown", "prediction"] a
                   ? { pickup_type: 99 }
                   : {},
           );
+
           return reply(request, page(isToday(url) ? [kind === "malformed" ? {} : bad] : []));
         }),
       ),
@@ -300,13 +321,17 @@ for (const failure of ["later-page", "page-limit", "record-limit", "byte-limit"]
         outcomes((request, url) => {
           if (!isToday(url)) return reply(request);
           const fact = record(url, "partial", referenceAt + 60);
+
           if (failure === "record-limit") return reply(request, page(Array(501).fill(fact)));
+
           if (failure === "byte-limit")
             return reply(request, { data: [fact], padding: "x".repeat(1024 * 1024) });
           const offset = Number(url.searchParams.get("page[offset]"));
+
           if (offset > 0 && failure === "later-page") return reply(request, {}, 503);
           const next = new URL(url);
           next.searchParams.set("page[offset]", String(offset + 500));
+
           return reply(request, page([fact], next.href));
         }),
       ),
@@ -316,6 +341,7 @@ for (const failure of ["later-page", "page-limit", "record-limit", "byte-limit"]
 
 it.effect("caps a two-page cold traversal at 24 requests without retries", () => {
   let count = 0;
+
   return Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const api = yield* client();
@@ -328,6 +354,7 @@ it.effect("caps a two-page cold traversal at 24 requests without retries", () =>
         count++;
         const next = new URL(url);
         next.searchParams.set("page[offset]", "500");
+
         return reply(
           request,
           page([], url.searchParams.get("page[offset]") === "0" ? next.href : null),
@@ -345,16 +372,20 @@ it.effect(
       let active = 0;
       let maximum = 0;
       let count = 0;
+
       const transport: Transport = (request, url) =>
         Effect.gen(function* () {
           count++;
           active++;
           maximum = Math.max(maximum, active);
+
           // Complete yesterday's and today's timetables; leave tomorrow blocked.
           if (url.searchParams.get("filter[date]") === "2030-01-16") {
             if (active === 3) yield* Deferred.succeed(blocked, undefined);
+
             return yield* Effect.never;
           }
+
           return yield* reply(
             request,
             page(isToday(url) ? [record(url, "complete", referenceAt + 60)] : []),
@@ -366,6 +397,7 @@ it.effect(
             }),
           ),
         );
+
       yield* TestClock.setTime(referenceAt * 1000);
       const api = yield* client().pipe(Effect.provide(outcomes(transport)));
       const fiber = yield* api.snapshot.get().pipe(Effect.forkChild);
@@ -378,10 +410,12 @@ it.effect(
       expect(body.clock.referenceAt).toBe(referenceAt + 5);
       expect(active).toBe(0);
       expect(count).toBe(12);
+
       for (const service of Object.values(body.services)) {
         expect(service.state).toBe("available");
         expect(service.reasons).toContain("lookup_failed");
       }
+
       yield* TestClock.adjust(10000);
       expect(count).toBe(12);
     }),
@@ -392,22 +426,27 @@ it.effect("prediction phase cannot grant timetables a fresh budget", () =>
     const ready = yield* Deferred.make<void>();
     let count = 0;
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client().pipe(
       Effect.provide(
         outcomes(() =>
           Effect.gen(function* () {
             count++;
+
             if (count === 3) yield* Deferred.succeed(ready, undefined);
+
             return yield* Effect.never;
           }),
         ),
       ),
     );
+
     const fiber = yield* api.snapshot.get().pipe(Effect.forkChild);
     yield* Deferred.await(ready);
     yield* TestClock.adjust(5000);
     const body = yield* Fiber.join(fiber);
     expect(count).toBe(3);
+
     for (const service of Object.values(body.services)) expect(service.state).toBe("unavailable");
   }),
 );
@@ -417,6 +456,7 @@ it.effect(
   () => {
     const before = Date.parse("2030-01-16T04:59:59Z") / 1000;
     const requests: URL[] = [];
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(before * 1000);
       const api = yield* client();
@@ -437,8 +477,10 @@ it.effect(
           Effect.gen(function* () {
             requests.push(url);
             const day = url.searchParams.get("filter[date]");
+
             if (day === "2030-01-16" && url.searchParams.get("filter[stop]") === "1272")
               yield* TestClock.setTime((before + 2) * 1000);
+
             return yield* reply(
               request,
               page(
@@ -479,17 +521,22 @@ for (const kind of ["malformed", "unresolved", "schedule"] as const) {
       const blocked = yield* Deferred.make<void>();
       let aborted = false;
       yield* TestClock.setTime(referenceAt * 1000);
+
       const api = yield* client().pipe(
         Effect.provide(
           outcomes((request, url) =>
             Effect.gen(function* () {
               expect(request.headers["x-api-key"]).toBe("synthetic-mbta-key");
+
               const target =
                 url.searchParams.get("filter[stop]") === "70120" &&
                 (kind === "schedule" ? isToday(url) : url.pathname === "/predictions");
+
               if (!target) return yield* reply(request);
+
               if (url.searchParams.get("page[offset]") === "500") {
                 yield* Deferred.succeed(blocked, undefined);
+
                 return yield* Effect.never.pipe(
                   Effect.ensuring(
                     Effect.sync(() => {
@@ -498,8 +545,10 @@ for (const kind of ["malformed", "unresolved", "schedule"] as const) {
                   ),
                 );
               }
+
               const next = new URL(url);
               next.searchParams.set("page[offset]", "500");
+
               return yield* reply(
                 request,
                 page(
@@ -516,6 +565,7 @@ for (const kind of ["malformed", "unresolved", "schedule"] as const) {
           ),
         ),
       );
+
       const fiber = yield* api.snapshot.get().pipe(Effect.forkChild);
       yield* Deferred.await(blocked);
       yield* TestClock.adjust(5000);
@@ -536,16 +586,20 @@ it.effect("one hung prediction does not block independent timetable acquisition"
     const completed = yield* Deferred.make<void>();
     let schedules = 0;
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client().pipe(
       Effect.provide(
         outcomes((request, url) =>
           Effect.gen(function* () {
             if (url.pathname === "/predictions" && url.searchParams.get("filter[stop]") === "70120")
               return yield* Effect.never;
+
             if (url.pathname === "/schedules") {
               schedules++;
+
               if (schedules === 9) yield* Deferred.succeed(completed, undefined);
             }
+
             return yield* reply(
               request,
               page(isToday(url) ? [record(url, "good", referenceAt + 60)] : []),
@@ -554,6 +608,7 @@ it.effect("one hung prediction does not block independent timetable acquisition"
         ),
       ),
     );
+
     const fiber = yield* api.snapshot.get().pipe(Effect.forkChild);
     yield* Deferred.await(completed);
     yield* TestClock.adjust(5000);
@@ -569,6 +624,7 @@ it.effect(
   "later pages cannot renew early validation; final departure/horizon use the final clock",
   () => {
     let advanced = false;
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(referenceAt * 1000);
       const api = yield* client();
@@ -586,9 +642,11 @@ it.effect(
         outcomes((request, url) =>
           Effect.gen(function* () {
             if (!isToday(url)) return yield* reply(request);
+
             if (url.searchParams.get("page[offset]") === "0") {
               const next = new URL(url);
               next.searchParams.set("page[offset]", "500");
+
               return yield* reply(
                 request,
                 page(
@@ -601,10 +659,12 @@ it.effect(
                 ),
               );
             }
+
             if (!advanced) {
               advanced = true;
               yield* TestClock.setTime((referenceAt + 2) * 1000);
             }
+
             return yield* reply(request);
           }),
         ),
@@ -616,24 +676,29 @@ it.effect(
 // HttpApiTest rc.112 omits pre-response handlers; exercise actual Web serialization here.
 it("real source Web composition keeps auth/no-store and all-unavailable HTTP 200", async () => {
   let count = 0;
+
   const web = makeWebHandler(
     outcomes((request) => {
       count++;
+
       return reply(request, {}, 503);
     }),
     auth,
   );
+
   try {
     const denied = await web.handler(new Request("http://localhost/v1/snapshot"));
     expect(denied.status).toBe(401);
     expect(denied.headers.get("cache-control")).toBe("no-store");
     await denied.text();
     expect(count).toBe(0);
+
     const response = await web.handler(
       new Request("http://localhost/v1/snapshot", {
         headers: { authorization: `Bearer ${key}` },
       }),
     );
+
     const text = await response.text();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");

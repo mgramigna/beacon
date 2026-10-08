@@ -53,6 +53,7 @@ export const SnapshotApi = HttpApi.make("beacon")
 export const SnapshotHandlersLive = HttpApiBuilder.group(SnapshotApi, "snapshot", (handlers) =>
   Effect.gen(function* () {
     const service = yield* SnapshotApplication.Service;
+
     return handlers.handle(
       "get",
       Effect.fn("SnapshotHttp.get")(function* () {

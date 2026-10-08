@@ -12,17 +12,23 @@ import { SnapshotUnavailable } from "../src/schema.ts";
 import type { ServiceOutcomes } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+
 const today = ServiceDay.make("2030-01-15");
+
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
+
 type Transport = Parameters<typeof HttpClient.make>[0];
+
 const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
 
 const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
   IdentityEvidence.synthetic((fact): Resolution => {
     const day = fact.identity.trip === null ? undefined : days[fact.identity.trip];
+
     return day === undefined
       ? { _tag: "Unresolved", reason: "missing" }
       : { _tag: "Resolved", serviceDay: day };
@@ -84,27 +90,35 @@ const testbed = (behavior?: (scope: string, attempt: number) => AttemptBehavior)
   let maxSeen = 0;
   let conditionalSeen = 0;
   const conditionalSeenValues: string[] = [];
+
   const transport: Transport = (request, url) =>
     Effect.gen(function* () {
       inFlight++;
       maxSeen = Math.max(maxSeen, inFlight);
       const kind = url.pathname === "/predictions" ? "predictions" : "schedule";
+
       const scope =
         kind === "predictions"
           ? `predictions:${url.searchParams.get("filter[stop]")}`
           : `schedule:${url.searchParams.get("filter[stop]")}:${url.searchParams.get("filter[date]")}`;
+
       const attempt = (counts.get(scope) ?? 0) + 1;
       counts.set(scope, attempt);
       const plan = behavior?.(scope, attempt) ?? {};
       const since = request.headers["if-modified-since"];
+
       if (since !== undefined) {
         conditionalSeen++;
         conditionalSeenValues.push(since);
       }
+
       if (plan.onStart !== undefined) yield* Deferred.succeed(plan.onStart, undefined);
+
       if (plan.gate !== undefined) yield* Deferred.await(plan.gate);
+
       if (plan.delayMs !== undefined) yield* Effect.sleep(plan.delayMs);
       const at = referenceAt + 300 + (plan.variant ?? 0) * 60;
+
       const records =
         kind === "predictions"
           ? [
@@ -121,24 +135,32 @@ const testbed = (behavior?: (scope: string, attempt: number) => AttemptBehavior)
                 at,
               ),
             ];
+
       const offset = Number(url.searchParams.get("page[offset]") ?? "0");
+
       const next = () => {
         const linked = new URL(url);
         linked.searchParams.set("page[offset]", String(offset + 500));
+
         return linked.href;
       };
+
       const body = JSON.stringify(page(records, plan.next === true ? next() : null));
       const headers = new Headers(plan.headers);
+
       if (plan.lastModified !== undefined) headers.set("last-modified", plan.lastModified);
+
       if (plan.status !== undefined)
         return HttpClientResponse.fromWeb(
           request,
           new Response(plan.status === 304 ? null : body, { status: plan.status, headers }),
         );
+
       // Conditional serving: an unmodified representation with the exact cached
       // validator revalidates as 304; changed content is always a fresh 200.
       if (plan.lastModified !== undefined && plan.changed !== true && since === plan.lastModified)
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 304, headers }));
+
       return HttpClientResponse.fromWeb(request, new Response(body, { status: 200, headers }));
     }).pipe(
       Effect.ensuring(
@@ -147,6 +169,7 @@ const testbed = (behavior?: (scope: string, attempt: number) => AttemptBehavior)
         }),
       ),
     );
+
   return {
     transport,
     count: (scope) => counts.get(scope) ?? 0,
@@ -165,6 +188,7 @@ const drive = (
   Effect.gen(function* () {
     for (;;) {
       const states = yield* Effect.all(done.map(Deferred.isDone));
+
       if (states.every((state) => state)) return;
       yield* TestClock.adjust(stepMs);
     }
@@ -173,12 +197,14 @@ const drive = (
 const snapshotFiber = (get: () => Effect.Effect<ServiceOutcomes, SnapshotUnavailable>) =>
   Effect.gen(function* () {
     const done = yield* Deferred.make<ServiceOutcomes, SnapshotUnavailable>();
+
     const fiber = yield* Effect.forkChild(
       Effect.gen(function* () {
         const snapshot = yield* get();
         yield* Deferred.succeed(done, snapshot);
       }),
     );
+
     return { fiber, done };
   });
 
@@ -195,6 +221,7 @@ const engine = (bed: Bed) =>
   Effect.gen(function* () {
     const service = yield* NormalizedOutcomes.Service;
     const diagnostics = yield* TransitDiagnostics;
+
     return { service, diagnostics };
   }).pipe(Effect.provide(outcomesLayer(bed)));
 
@@ -203,11 +230,13 @@ it.effect("concurrent callers coalesce a cold refresh without duplicate upstream
     yield* TestClock.setTime(referenceAt * 1000);
     const firstStarted = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:70120"
         ? { onStart: firstStarted, gate: release }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const a = yield* snapshotFiber(() => prepareSelect(service));
     yield* Deferred.await(firstStarted);
@@ -232,11 +261,13 @@ it.effect(
       yield* TestClock.setTime(referenceAt * 1000);
       const firstStarted = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const bed = testbed((scope, attempt) =>
         attempt === 1 && scope === "predictions:70120"
           ? { onStart: firstStarted, gate: release }
           : {},
       );
+
       const { service } = yield* engine(bed);
       const a = yield* snapshotFiber(() => prepareSelect(service));
       yield* Deferred.await(firstStarted);
@@ -276,11 +307,13 @@ it.effect("cancelling one participant does not cancel work another needs", () =>
     yield* TestClock.setTime(referenceAt * 1000);
     const firstStarted = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:70120"
         ? { onStart: firstStarted, gate: release }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const a = yield* snapshotFiber(() => prepareSelect(service));
     yield* Deferred.await(firstStarted);
@@ -306,9 +339,11 @@ it.effect("once no participants remain, outstanding work stops and stays stopped
     yield* TestClock.setTime(referenceAt * 1000);
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:70120" ? { onStart: started, gate: release } : {},
     );
+
     const { service } = yield* engine(bed);
     const request = yield* snapshotFiber(() => prepareSelect(service));
     yield* Deferred.await(started);
@@ -325,9 +360,11 @@ it.effect("once no participants remain, outstanding work stops and stays stopped
 it.effect("ordinary failure applies a 30-second cooldown to that scope only", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:1272" ? { status: 503 } : {},
     );
+
     const { service } = yield* engine(bed);
     const prepared = yield* service.prepare();
     const first = prepared.select(referenceAt);
@@ -357,11 +394,13 @@ it.effect("queued work observes a cooldown applied while it waited", () =>
     yield* TestClock.setTime(referenceAt * 1000);
     const firstStarted = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:70120"
         ? { onStart: firstStarted, gate: release, status: 503 }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const a = yield* snapshotFiber(() => prepareSelect(service));
     yield* Deferred.await(firstStarted);
@@ -378,11 +417,13 @@ it.effect("queued work observes a cooldown applied while it waited", () =>
 it.effect("a 401 applies an instance-wide five-minute authentication cooldown", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:70120"
         ? { status: 401, headers: { "x-api-key": "redacted" } }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const prepared = yield* service.prepare();
     const first = prepared.select(referenceAt);
@@ -408,6 +449,7 @@ it.effect("a 429 pauses all upstream requests until the later usable header valu
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const resetAt = referenceAt + 45;
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:1272"
         ? {
@@ -416,6 +458,7 @@ it.effect("a 429 pauses all upstream requests until the later usable header valu
           }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const prepared = yield* service.prepare();
     const first = prepared.select(referenceAt);
@@ -439,11 +482,13 @@ it.effect("a 429 pauses all upstream requests until the later usable header valu
 it.effect("a 429 without usable headers falls back to a 60-second pause", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:1272"
         ? { status: 429, headers: { "retry-after": "soon" } }
         : {},
     );
+
     const { service } = yield* engine(bed);
     const prepared = yield* service.prepare();
     prepared.select(referenceAt);
@@ -465,9 +510,11 @@ it.effect("a 429 without usable headers falls back to a 60-second pause", () =>
 it.effect("cooldowns do not renew validation; retained data expires on schedule", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt >= 2 && scope === "predictions:1272" ? { status: 503 } : {},
     );
+
     const { service } = yield* engine(bed);
     yield* prepareSelect(service);
     // Successive due refreshes fail; each applies a 30-second scope cooldown.
@@ -521,11 +568,13 @@ it.effect("deadline preserves completed independent successes and the clock", ()
 it.effect("diagnostics are bounded and redacted with scope, status and cooldown detail", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt === 1 && scope === "predictions:1272"
         ? { status: 503, headers: { "x-api-key": key } }
         : {},
     );
+
     const { service, diagnostics } = yield* engine(bed);
     const prepared = yield* service.prepare();
     prepared.select(referenceAt);
@@ -558,6 +607,7 @@ const prepareSelect = (
     const nowMs = yield* Clock.currentTimeMillis;
     const outcomes: ServiceOutcomes = prepared.select(Math.floor(nowMs / 1000));
     yield* prepared.commit();
+
     return outcomes;
   });
 
@@ -596,6 +646,7 @@ it.effect(
 it.effect("changed pages return fresh 200s and replace the generation", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const bed = testbed((scope, attempt) =>
       attempt === 1
         ? { lastModified: "Wed, 15 Jan 2030 12:00:00 GMT" }
@@ -605,6 +656,7 @@ it.effect("changed pages return fresh 200s and replace the generation", () =>
             variant: 1,
           },
     );
+
     const { service } = yield* engine(bed);
     const cold = yield* prepareSelect(service);
     expect(cold.green_b_inbound.departures[0]?.departureAt).toBe(referenceAt + 300);
@@ -627,18 +679,26 @@ it.effect(
       const v1 = "Wed, 15 Jan 2030 12:00:00 GMT";
       const v2 = "Wed, 15 Jan 2030 12:00:30 GMT";
       const v3 = "Wed, 15 Jan 2030 12:01:00 GMT";
+
       const bed = testbed((scope, attempt) => {
         if (scope !== "predictions:70120") return { lastModified: v1 };
+
         // Two-page scope: cold pages; a changed first page whose representation
         // must never be committed because the second page then fails; then a
         // revalidated chain from the original representations.
         if (attempt === 1) return { lastModified: v1, next: true };
+
         if (attempt === 2) return { lastModified: v1 };
+
         if (attempt === 3) return { lastModified: v2, changed: true, variant: 1, next: true };
+
         if (attempt === 4) return { status: 503 };
+
         if (attempt === 5) return { lastModified: v1, delayMs: 1200 };
+
         return { lastModified: v3 };
       });
+
       const { service } = yield* engine(bed);
       yield* prepareSelect(service);
       expect(bed.count("predictions:70120")).toBe(2);
@@ -681,14 +741,21 @@ it.effect(
       const v1 = "Wed, 15 Jan 2030 12:00:00 GMT";
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const bed = testbed((scope, attempt) => {
         if (scope !== "predictions:70120") return { lastModified: v1 };
+
         if (attempt === 1) return { lastModified: v1, next: true, onStart: started };
+
         if (attempt === 2) return { lastModified: v1 };
+
         if (attempt === 3) return { lastModified: v1 };
+
         if (attempt === 4) return { lastModified: v1, gate: release };
+
         return { lastModified: v1 };
       });
+
       const { service } = yield* engine(bed);
       const cold = yield* snapshotFiber(() => prepareSelect(service));
       yield* Deferred.await(started);
@@ -726,11 +793,13 @@ it.effect(
       const lm = "Wed, 15 Jan 2030 12:00:00 GMT";
       const firstStarted = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const bed = testbed((scope, attempt) =>
         attempt === 2 && scope === "predictions:70120"
           ? { lastModified: lm, onStart: firstStarted, gate: release }
           : { lastModified: lm },
       );
+
       const { service } = yield* engine(bed);
       yield* prepareSelect(service);
       yield* TestClock.adjust(30_000);

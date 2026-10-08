@@ -16,6 +16,7 @@ const bostonZoneOffset = (atMs: number): string => {
   const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
     .formatToParts(atMs)
     .find((part) => part.type === "timeZoneName")?.value;
+
   return part === undefined || part === "GMT" ? "+00:00" : part.replace("GMT", "");
 };
 
@@ -27,8 +28,10 @@ const bostonDay = (atMs: number): string => {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(atMs);
+
   const value = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
+
   return `${value("year")}-${value("month")}-${value("day")}`;
 };
 
@@ -49,6 +52,7 @@ const scheduleEvents = (stop: string, day: string): ReadonlyArray<ScheduleEvent>
   const offset = bostonZoneOffset(Date.parse(`${day}T12:00:00Z`));
   const start = Date.parse(`${day}T04:30:00${offset}`);
   const events: ScheduleEvent[] = [];
+
   for (let index = 0; index <= 130; index++) {
     events.push({
       trip: `trip-${day}-${index}`,
@@ -56,6 +60,7 @@ const scheduleEvents = (stop: string, day: string): ReadonlyArray<ScheduleEvent>
       departureAtMs: start + index * 600_000,
     });
   }
+
   return events;
 };
 
@@ -91,10 +96,12 @@ const timetableLastModified = (day: string) =>
  * service-day proof — the identity-evidence layer decides. */
 const predictionPage = (route: string, direction: number, stop: string, nowMs: number) => {
   const day = bostonDay(nowMs);
+
   const upcoming = scheduleEvents(stop, day)
     .filter((event) => event.departureAtMs >= nowMs + 120_000)
     .filter((event) => event.departureAtMs <= nowMs + 4_500_000)
     .slice(0, 3);
+
   return {
     data: upcoming.map((event) => ({
       id: `pred-${event.trip}`,
@@ -121,19 +128,25 @@ export const respond = (
 ): Response => {
   const stop = url.searchParams.get("filter[stop]") ?? "";
   const service = services.get(stop);
+
   if (service === undefined) return new Response(null, { status: 404 });
   const day = url.searchParams.get("filter[date]");
+
   if (day === null) {
     const body = predictionPage(service.route, service.direction, stop, nowMs);
+
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   }
+
   const lastModified = timetableLastModified(day);
+
   if (request.headers["if-modified-since"] === lastModified)
     return new Response(null, { status: 304 });
   const body = timetablePage(service.route, service.direction, stop, day);
+
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: { "content-type": "application/json", "last-modified": lastModified },
@@ -151,6 +164,7 @@ export const transport = (request: HttpClientRequest.HttpClientRequest, url: URL
 export const layer = Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport));
 
 const tripDay = /^trip-(\d{4}-\d{2}-\d{2})-\d+$/;
+
 const decodeDay = Schema.decodeSync(ServiceDay);
 
 /**
@@ -161,8 +175,10 @@ const decodeDay = Schema.decodeSync(ServiceDay);
  */
 export const engineEvidence = IdentityEvidence.synthetic((fact) => {
   const match = fact.identity.trip === null ? null : tripDay.exec(fact.identity.trip);
+
   if (match === null || !Schema.is(ServiceDay)(match[1]))
     return { _tag: "Unresolved", reason: "missing" } as const;
+
   return { _tag: "Resolved", serviceDay: decodeDay(match[1]) } as const;
 });
 

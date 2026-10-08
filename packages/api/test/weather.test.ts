@@ -20,6 +20,7 @@ for (const [state, layer, count] of [
       expect(selected.state).toBe(state);
       expect(selected.periods).toHaveLength(count);
       expect(yield* Schema.decodeUnknownEffect(WeatherOutcome)(selected)).toEqual(selected);
+
       if (state === "partial") expect(selected.periods[1]?.precipitation).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
@@ -37,12 +38,16 @@ for (const state of [
     Effect.gen(function* () {
       const url = new URL(`../fixtures/snapshot-weather-${state}.json`, import.meta.url);
       const json = yield* Effect.promise(() => readFile(url, "utf8"));
+
       const snapshot = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))(json, {
         onExcessProperty: "error",
       });
+
       const serverEncoded = yield* Schema.encodeEffect(Schema.fromJsonString(Snapshot))(snapshot);
+
       if (state !== "extreme" && state !== "time-boundary")
         expect(snapshot.weather.state).toBe(state);
+
       if (snapshot.weather.state === "available" || snapshot.weather.state === "stale")
         expect(snapshot.weather.periods).toHaveLength(48);
       expect(JSON.parse(json)).toEqual(JSON.parse(serverEncoded));
@@ -57,6 +62,7 @@ it.effect("accepts the in-progress hour but rejects an ended hour at the snapsho
     const selected = (yield* weather.prepare()).select(referenceAt + 1800);
     expect(selected.periods[0]?.startAt).toBe(referenceAt);
     const unavailable = { state: "unavailable", reasons: [], departures: [] };
+
     const snapshot = {
       version: 1,
       clock: { referenceAt: referenceAt + 1800, utcOffsetSeconds: -18000 },
@@ -67,6 +73,7 @@ it.effect("accepts the in-progress hour but rejects an ended hour at the snapsho
       },
       weather: selected,
     };
+
     expect(yield* Schema.decodeUnknownEffect(Snapshot)(snapshot)).toEqual(snapshot);
     expect(
       Exit.isFailure(
@@ -85,6 +92,7 @@ it.effect("strictly rejects malformed weather boundaries, units, values and exce
   Effect.gen(function* () {
     const weather = yield* Weather.Service;
     const valid = (yield* weather.prepare()).select(referenceAt);
+
     for (const malformed of [
       { ...valid, provider: "unknown" },
       { ...valid, units: { temperature: "celsius", precipitation: "percent" } },

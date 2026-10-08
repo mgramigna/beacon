@@ -12,6 +12,7 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
       "Missing, malformed or incorrect device key. Supply Authorization: Bearer <key>; no credential details are returned.",
   },
 ) {}
+
 export class DeviceKeyConfigurationError extends Schema.TaggedError<DeviceKeyConfigurationError>()(
   "DeviceKeyConfigurationError",
   {},
@@ -33,8 +34,10 @@ export class Service extends HttpApiMiddleware.Service<Service>()("beacon/Device
 }) {}
 
 const isDeviceKey = (value: string) => value.length === 64 && /^[0-9a-fA-F]+$/.test(value);
+
 const bytes = (hex: string) =>
   Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+
 const challenge = new TextEncoder().encode("beacon/device-auth/v1");
 
 export const layer = Layer.effect(
@@ -43,7 +46,9 @@ export const layer = Layer.effect(
     const secret = yield* Config.redacted("DEVICE_KEY").pipe(
       Effect.mapError(() => new DeviceKeyConfigurationError()),
     );
+
     if (!isDeviceKey(Redacted.value(secret))) return yield* new DeviceKeyConfigurationError();
+
     const key = yield* Effect.tryPromise({
       try: () =>
         globalThis.crypto.subtle.importKey(
@@ -55,17 +60,21 @@ export const layer = Layer.effect(
         ),
       catch: () => new DeviceKeyConfigurationError(),
     });
+
     const signature = yield* Effect.tryPromise({
       try: () => globalThis.crypto.subtle.sign("HMAC", key, challenge),
       catch: () => new DeviceKeyConfigurationError(),
     });
+
     return Service.of({
       bearer: Effect.fn("DeviceAuth.verify")(function* (effect, { credential }) {
         yield* HttpEffect.appendPreResponseHandler((_request, response) =>
           Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
         );
         const value = Redacted.value(credential);
+
         if (!isDeviceKey(value)) return yield* new Unauthorized();
+
         // Delegate the fixed-size MAC comparison to WebCrypto, never JavaScript string equality.
         const valid = yield* Effect.tryPromise({
           try: async () => {
@@ -76,11 +85,14 @@ export const layer = Layer.effect(
               false,
               ["verify"],
             );
+
             return globalThis.crypto.subtle.verify("HMAC", candidate, signature, challenge);
           },
           catch: () => new Unauthorized(),
         });
+
         if (!valid) return yield* new Unauthorized();
+
         return yield* effect;
       }),
     });

@@ -17,14 +17,21 @@ import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { SnapshotApplication } from "../src/snapshot.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+
 const today = ServiceDay.make("2030-01-15");
+
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
+
 const auth = DeviceAuth.layer.pipe(Layer.provide(config));
+
 type Transport = Parameters<typeof HttpClient.make>[0];
+
 const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+
 const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
@@ -54,6 +61,7 @@ interface Prediction {
   readonly at: number;
   readonly attributes?: JsonObject;
 }
+
 interface Schedule {
   readonly trip: string;
   readonly at: number;
@@ -66,6 +74,7 @@ interface Schedule {
 const datedEvidence = (days: Readonly<Record<string, ServiceDay>>) =>
   IdentityEvidence.synthetic((fact): Resolution => {
     const day = fact.identity.trip === null ? undefined : days[fact.identity.trip];
+
     return day === undefined
       ? { _tag: "Unresolved", reason: "missing" }
       : { _tag: "Resolved", serviceDay: day };
@@ -99,6 +108,7 @@ interface AttemptOverride {
   readonly records?: ReadonlyArray<Prediction>;
   readonly status?: number;
 }
+
 /** Static predictions/schedules; repeated prediction lookups may be overridden
  * or failed per attempt number (1 = cold, 2+ = refresh). */
 const transportFor = (
@@ -107,20 +117,27 @@ const transportFor = (
   onPredictionAttempt?: (attempt: number) => AttemptOverride,
 ): Transport => {
   const attempts = new Map<string, number>();
+
   return (request, url) => {
     const scope = `${url.searchParams.get("filter[stop]")}|${
       url.pathname === "/predictions" ? "p" : `d:${url.searchParams.get("filter[date]")}`
     }`;
+
     const attempt = (attempts.get(scope) ?? 0) + 1;
     attempts.set(scope, attempt);
+
     if (url.pathname === "/predictions") {
       const override = onPredictionAttempt?.(attempt) ?? {};
       const status = override.status ?? 200;
+
       if (status !== 200) return reply(request, page(), status);
       const list = override.records ?? predictions;
+
       return reply(request, page(list.map((p) => record(url, p.trip, p.at, p.attributes))));
     }
+
     const day = url.searchParams.get("filter[date]");
+
     return reply(
       request,
       page(
@@ -135,9 +152,11 @@ const transportFor = (
 it.effect("warm-cache reuse: a second immediate request performs no upstream work", () =>
   Effect.gen(function* () {
     let count = 0;
+
     const transport: Transport = (request, url) => {
       count++;
       void url;
+
       return reply(
         request,
         page(
@@ -147,6 +166,7 @@ it.effect("warm-cache reuse: a second immediate request performs no upstream wor
         ),
       );
     };
+
     yield* TestClock.setTime(referenceAt * 1000);
     const api = yield* client(transport);
     const first = yield* api.snapshot.get();
@@ -162,9 +182,11 @@ it.effect("predictions refresh at 30 seconds; timetables only at one hour", () =
   Effect.gen(function* () {
     let predictions = 0;
     let schedules = 0;
+
     const transport: Transport = (request, url) => {
       if (url.pathname === "/predictions") predictions++;
       else schedules++;
+
       return reply(
         request,
         page(
@@ -174,6 +196,7 @@ it.effect("predictions refresh at 30 seconds; timetables only at one hour", () =
         ),
       );
     };
+
     yield* TestClock.setTime(referenceAt * 1000);
     const api = yield* client(transport);
     yield* api.snapshot.get();
@@ -197,6 +220,7 @@ it.effect("predictions refresh at 30 seconds; timetables only at one hour", () =
 it.effect("refresh failure retains eligible predictions as stale without renewing validation", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 300 }],
@@ -204,6 +228,7 @@ it.effect("refresh failure retains eligible predictions as stale without renewin
         (attempt) => (attempt >= 2 ? { status: 503 } : {}),
       ),
     );
+
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures[0]?.validatedAt).toBe(referenceAt);
     yield* TestClock.adjust(30_000);
@@ -230,6 +255,7 @@ it.effect("refresh failure retains eligible predictions as stale without renewin
 it.effect("a complete empty prediction generation replaces prior source data", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 300 }],
@@ -237,6 +263,7 @@ it.effect("a complete empty prediction generation replaces prior source data", (
         (attempt) => (attempt === 2 ? { records: [] } : {}),
       ),
     );
+
     yield* TestClock.setTime(referenceAt * 1000);
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures[0]?.source).toBe("predicted");
@@ -255,6 +282,7 @@ it.effect("a complete empty prediction generation replaces prior source data", (
 it.effect("identified CANCELLED exclusions persist across omission and reinstate on positive", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [
@@ -275,6 +303,7 @@ it.effect("identified CANCELLED exclusions persist across omission and reinstate
               : {},
       ),
     );
+
     const cancelled = yield* api.snapshot.get();
     expect(cancelled.services["65_inbound"].departures).toEqual([]);
     expect(cancelled.services["65_inbound"].state).toBe("empty");
@@ -293,6 +322,7 @@ it.effect("identified CANCELLED exclusions persist across omission and reinstate
 it.effect("retained cancellation survives prediction expiry without scheduling resurrection", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [
@@ -306,6 +336,7 @@ it.effect("retained cancellation survives prediction expiry without scheduling r
         (attempt) => (attempt >= 2 ? { status: 503 } : {}),
       ),
     );
+
     const cancelled = yield* api.snapshot.get();
     expect(cancelled.services["65_inbound"].departures).toEqual([]);
     yield* TestClock.adjust(121_000);
@@ -320,11 +351,13 @@ it.effect("partial negative evidence adds an exclusion; partial positive cannot 
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const seeded = new Set<string>();
+
     const api = yield* client(
       // Cold pagination failure whose first page carries resolvable negative
       // evidence plus an (unusable) partial positive fact.
       (request, url) => {
         const scope = url.searchParams.get("filter[stop]")!;
+
         if (url.pathname !== "/predictions") {
           return reply(
             request,
@@ -335,10 +368,12 @@ it.effect("partial negative evidence adds an exclusion; partial positive cannot 
             ),
           );
         }
+
         if (!seeded.has(scope)) {
           seeded.add(scope);
           const next = new URL(url);
           next.searchParams.set("page[offset]", "500");
+
           return reply(
             request,
             page(
@@ -354,9 +389,11 @@ it.effect("partial negative evidence adds an exclusion; partial positive cannot 
             ),
           );
         }
+
         return reply(request, {}, 503);
       },
     );
+
     const partial = yield* api.snapshot.get();
     // Negative evidence suppressed the matching schedule; the partial positive
     // neither became a departure nor reinstated anything.
@@ -373,6 +410,7 @@ for (const status of ["CANCELLED", "SKIPPED"]) {
     Effect.gen(function* () {
       yield* TestClock.setTime(referenceAt * 1000);
       let phase: "positive" | "partial" | "failed" | "empty" = "positive";
+
       const api = yield* client((request, url) => {
         if (url.pathname !== "/predictions")
           return reply(
@@ -383,13 +421,17 @@ for (const status of ["CANCELLED", "SKIPPED"]) {
                 : [],
             ),
           );
+
         if (phase === "failed" || url.searchParams.get("page[offset]") === "500")
           return reply(request, page(), 503);
+
         if (phase === "empty") return reply(request, page());
+
         if (phase === "positive")
           return reply(request, page([record(url, "trip-65", referenceAt + 300)]));
         const next = new URL(url);
         next.searchParams.set("page[offset]", "500");
+
         return reply(
           request,
           page(
@@ -406,6 +448,7 @@ for (const status of ["CANCELLED", "SKIPPED"]) {
           ),
         );
       });
+
       const first = yield* api.snapshot.get();
       expect(first.services["65_inbound"].departures[0]?.source).toBe("predicted");
       phase = "partial";
@@ -436,8 +479,10 @@ it.effect("partial positive evidence from an incomplete traversal cannot reinsta
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
     const cold = new Set<string>();
+
     const api = yield* client((request, url) => {
       const stop = url.searchParams.get("filter[stop]");
+
       if (url.pathname !== "/predictions") {
         return reply(
           request,
@@ -448,14 +493,18 @@ it.effect("partial positive evidence from an incomplete traversal cannot reinsta
           ),
         );
       }
+
       if (url.searchParams.get("page[offset]") === "500") {
         // The second page fails, so page one's positive fact stays partial.
         return reply(request, page(), 503);
       }
+
       const next = new URL(url);
       next.searchParams.set("page[offset]", "500");
+
       if (!cold.has(stop!)) {
         cold.add(stop!);
+
         return reply(
           request,
           page(
@@ -469,6 +518,7 @@ it.effect("partial positive evidence from an incomplete traversal cannot reinsta
           ),
         );
       }
+
       return reply(
         request,
         page(
@@ -477,6 +527,7 @@ it.effect("partial positive evidence from an incomplete traversal cannot reinsta
         ),
       );
     });
+
     const cancelled = yield* api.snapshot.get();
     expect(cancelled.services["65_inbound"].departures).toEqual([]);
     yield* TestClock.adjust(30_000);
@@ -489,6 +540,7 @@ it.effect("partial positive evidence from an incomplete traversal cannot reinsta
 it.effect("past-prediction protection survives expiry, omission and successful emptiness", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt - 10 }],
@@ -496,6 +548,7 @@ it.effect("past-prediction protection survives expiry, omission and successful e
         (attempt) => (attempt === 2 ? { records: [] } : {}),
       ),
     );
+
     const past = yield* api.snapshot.get();
     expect(past.services["65_inbound"].departures).toEqual([]);
     expect(past.services["65_inbound"].state).toBe("empty");
@@ -509,6 +562,7 @@ it.effect("past-prediction protection survives expiry, omission and successful e
 it.effect("a departure that passes between requests stays protected", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 5 }],
@@ -516,6 +570,7 @@ it.effect("a departure that passes between requests stays protected", () =>
         (attempt) => (attempt >= 2 ? { records: [] } : {}),
       ),
     );
+
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures.map((d) => d.departureAt)).toEqual([
       referenceAt + 5,
@@ -537,6 +592,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(referenceAt * 1000);
+
       const api = yield* client(
         transportFor(
           [{ trip: "trip-65", at: referenceAt + 300 }],
@@ -544,6 +600,7 @@ it.effect(
           (attempt) => (attempt === 2 ? { status: 503 } : attempt >= 3 ? { records: [] } : {}),
         ),
       );
+
       yield* api.snapshot.get();
       yield* TestClock.adjust("121 seconds");
       const expired = yield* api.snapshot.get();
@@ -559,6 +616,7 @@ it.effect(
 it.effect("past protection covers a known later timetable beyond the prediction's horizon", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 5 }],
@@ -566,6 +624,7 @@ it.effect("past protection covers a known later timetable beyond the prediction'
         (attempt) => (attempt >= 2 ? { records: [] } : {}),
       ),
     );
+
     yield* api.snapshot.get();
     yield* TestClock.adjust("5406 seconds");
     const after = yield* api.snapshot.get();
@@ -578,10 +637,13 @@ it.effect("late timetable recovery cannot resurrect a departure forgotten during
     yield* TestClock.setTime(referenceAt * 1000);
     let initial = true;
     let timetableRecovered = false;
+
     const api = yield* client((request, url) => {
       if (url.pathname === "/predictions")
         return reply(request, page(initial ? [record(url, "trip-65", referenceAt + 5)] : []));
+
       if (!timetableRecovered) return reply(request, page(), 503);
+
       return reply(
         request,
         page(
@@ -591,6 +653,7 @@ it.effect("late timetable recovery cannot resurrect a departure forgotten during
         ),
       );
     });
+
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures[0]?.source).toBe("predicted");
     initial = false;
@@ -607,6 +670,7 @@ it.effect("late timetable recovery cannot resurrect a departure forgotten during
 it.effect("a newer eligible prediction replaces the old departure's protection", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 5 }],
@@ -619,6 +683,7 @@ it.effect("a newer eligible prediction replaces the old departure's protection",
               : {},
       ),
     );
+
     yield* api.snapshot.get();
     yield* TestClock.adjust("30 seconds");
     const updated = yield* api.snapshot.get();
@@ -637,6 +702,7 @@ it.effect("a newer eligible prediction replaces the old departure's protection",
 it.effect("transient uncertainty exclusions do not persist across responses", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const api = yield* client(
       transportFor(
         [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_uncertainty: 302 } }],
@@ -644,6 +710,7 @@ it.effect("transient uncertainty exclusions do not persist across responses", ()
         (attempt) => (attempt === 2 ? { records: [] } : {}),
       ),
     );
+
     const first = yield* api.snapshot.get();
     expect(first.services["65_inbound"].departures).toEqual([]);
     expect(first.services["65_inbound"].state).toBe("empty");
@@ -661,19 +728,24 @@ it.effect("supported-date cleanup drops obsolete state and late results cannot r
     const after = before + 3;
     const fetchedDays: string[] = [];
     yield* TestClock.setTime(before * 1000);
+
     const api = yield* client((request, url) =>
       Effect.gen(function* () {
         const day = url.searchParams.get("filter[date]");
+
         if (url.pathname === "/schedules") fetchedDays.push(day!);
+
         // The yesterday lookup completes only after the clock crossed midnight,
         // so its generation must be discarded by supported-date cleanup.
         if (day === "2030-01-13") yield* TestClock.setTime(after * 1000);
+
         return yield* reply(
           request,
           page(day === "2030-01-13" ? [record(url, "trip-65", referenceAt + 300)] : []),
         );
       }),
     );
+
     const crossed = yield* api.snapshot.get();
     // eslint-disable-next-line no-console
     expect(crossed.clock.referenceAt).toBe(after);
@@ -696,6 +768,7 @@ it.effect("supported-date cleanup drops obsolete state and late results cannot r
 it.effect("suppression is lost across separate instances", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(referenceAt * 1000);
+
     const cancelled = [
       {
         trip: "trip-65",
@@ -703,6 +776,7 @@ it.effect("suppression is lost across separate instances", () =>
         attributes: { schedule_relationship: "CANCELLED" },
       },
     ];
+
     const schedule = [{ trip: "trip-65", at: referenceAt + 300 }];
     const first = yield* client(transportFor(cancelled, schedule));
     const a = yield* first.snapshot.get();
@@ -716,8 +790,10 @@ it.effect("suppression is lost across separate instances", () =>
 it.effect("overlapping requests coalesce a due refresh without duplicating upstream work", () =>
   Effect.gen(function* () {
     let predictions = 0;
+
     const transport: Transport = (request, url) => {
       if (url.pathname === "/predictions") predictions++;
+
       return reply(
         request,
         page(
@@ -727,17 +803,20 @@ it.effect("overlapping requests coalesce a due refresh without duplicating upstr
         ),
       );
     };
+
     yield* TestClock.setTime(referenceAt * 1000);
     const api = yield* client(transport);
     yield* api.snapshot.get();
     const cold = predictions;
     yield* TestClock.adjust(30_000);
+
     // Two concurrent requests race the due prediction refresh; the per-scope
     // lock rechecks due-ness so only one traversal per scope runs.
     const fibers = yield* Effect.all([
       Effect.forkChild(api.snapshot.get()),
       Effect.forkChild(api.snapshot.get()),
     ]);
+
     const [a, b] = yield* Effect.all([Fiber.join(fibers[0]), Fiber.join(fibers[1])]);
     expect(predictions).toBe(cold + 3);
     expect(a).toEqual(b);

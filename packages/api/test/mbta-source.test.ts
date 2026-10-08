@@ -12,6 +12,7 @@ import { MbtaSource } from "../src/mbta-source.ts";
 import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 
 const key = "synthetic-mbta-secret";
+
 // Source-backed serializer shapes, not recorded live fixtures. See the adjacent evidence note.
 const record = (
   attributes: JsonObject = {},
@@ -35,13 +36,17 @@ const record = (
     trip: { data: { type: "trip", id: "trip-1" } },
   },
 });
+
 const page = (data: JsonWire[] = [], next: string | null = null) => ({
   data,
   links: { first: "ignored", last: "ignored", prev: null, next },
 });
+
 const response = (body: JsonWire, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
+
 type Transport = Parameters<typeof HttpClient.make>[0];
+
 const fixture = (
   transport: Transport,
   config: { readonly MBTA_API_KEY?: string | null } = { MBTA_API_KEY: key },
@@ -50,16 +55,20 @@ const fixture = (
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(config))),
   );
+
 const serve = (body: JsonWire, status = 200, headers: Record<string, string> = {}) =>
   fixture((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, response(body, status, headers))),
   );
+
 const get = Effect.gen(function* () {
   return yield* (yield* MbtaSource.Service).predictions("green_b_inbound", 10000);
 });
+
 const nextUrl = (url: URL, offset = 500) => {
   const next = new URL(url);
   next.searchParams.set("page[offset]", String(offset));
+
   return next.href;
 };
 
@@ -70,6 +79,7 @@ for (const [service, route, stop, direction] of [
 ] as const) {
   it.effect(`constructs isolated ${service} prediction and dated full-day requests`, () => {
     const requests: URL[] = [];
+
     return Effect.gen(function* () {
       const source = yield* MbtaSource.Service;
       const predicted = yield* source.predictions(service, 10000);
@@ -98,6 +108,7 @@ for (const [service, route, stop, direction] of [
           expect(url.searchParams.get("page[offset]")).toBe("0");
           expect([...url.searchParams.keys()].some((k) => k.includes("time"))).toBe(false);
           expect(request.headers["if-modified-since"]).toBeUndefined();
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -119,6 +130,7 @@ for (const [service, route, stop, direction] of [
     );
   });
 }
+
 for (const config of [
   {},
   { MBTA_API_KEY: "" },
@@ -129,16 +141,19 @@ for (const config of [
   it.effect(`rejects invalid configuration ${JSON.stringify(config)}`, () =>
     Effect.gen(function* () {
       let calls = 0;
+
       const exit = yield* Effect.exit(
         get.pipe(
           Effect.provide(
             fixture((request) => {
               calls++;
+
               return Effect.succeed(HttpClientResponse.fromWeb(request, response(page())));
             }, config),
           ),
         ),
       );
+
       expect(Exit.isFailure(exit)).toBe(true);
       expect(calls).toBe(0);
       expect(JSON.stringify(exit)).not.toContain("secret\\nmarker");
@@ -222,6 +237,7 @@ for (const [day, time] of [
         MbtaSource.ServiceDay.make(day),
         10000,
       );
+
       expect(result.facts[0]?.identity).toEqual({
         serviceDay: day,
         trip: "trip-1",
@@ -303,6 +319,7 @@ for (const [name, body, coverage, count] of [
 // User-observed HTTP 200 links only; the source record remains synthetic.
 const observedTerminalUrl =
   "https://api-v3.mbta.com/predictions?filter[direction_id]=1&filter[revenue]=REVENUE%2CNON_REVENUE&filter[route]=Green-B&filter[stop]=70120&page[limit]=500&page[offset]=0";
+
 it.effect("completes user-observed omitted-next terminal links with a synthetic fact", () =>
   Effect.gen(function* () {
     const result = yield* get;
@@ -320,6 +337,7 @@ it.effect("completes user-observed omitted-next terminal links with a synthetic 
 for (const count of [0, 1, 500]) {
   it.effect(`completes an omitted-next second page with ${count} synthetic records`, () => {
     let calls = 0;
+
     return Effect.gen(function* () {
       const result = yield* get;
       expect(calls).toBe(2);
@@ -331,6 +349,7 @@ for (const count of [0, 1, 500]) {
       Effect.provide(
         fixture((request, url) => {
           calls++;
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -357,6 +376,7 @@ for (const links of [
 ]) {
   it.effect("retains both pages when omitted-next second-page metadata conflicts", () => {
     let calls = 0;
+
     return Effect.gen(function* () {
       const result = yield* get;
       expect(calls).toBe(2);
@@ -367,6 +387,7 @@ for (const links of [
       Effect.provide(
         fixture((request, url) => {
           calls++;
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -394,6 +415,7 @@ const unsafeTerminalUrls = [
   `${observedTerminalUrl}#${key}`,
   observedTerminalUrl.replace("https://", `https://${key}@`),
 ];
+
 for (const field of ["first", "last"] as const) {
   for (const value of [undefined, null, 12, {}, ...unsafeTerminalUrls]) {
     it.effect(
@@ -409,6 +431,7 @@ for (const field of ["first", "last"] as const) {
                 }),
               ),
             );
+
             expect(result.coverage).toBe("incomplete");
             expect(result.sourceRecords).toBe(data.length);
             expect(result.facts).toHaveLength(data.length);
@@ -419,6 +442,7 @@ for (const field of ["first", "last"] as const) {
     );
   }
 }
+
 for (const prev of [observedTerminalUrl, "invalid", 1]) {
   it.effect("rejects conflicting previous-page evidence on omitted-next first page", () =>
     Effect.gen(function* () {
@@ -441,10 +465,12 @@ it.effect("traverses two source-shaped pages and retains facts on later failure"
   Effect.gen(function* () {
     for (const failed of [false, true]) {
       let calls = 0;
+
       const result = yield* get.pipe(
         Effect.provide(
           fixture((request, url) => {
             calls++;
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -457,12 +483,14 @@ it.effect("traverses two source-shaped pages and retains facts on later failure"
           }),
         ),
       );
+
       expect(calls).toBe(2);
       expect(result.coverage).toBe(failed ? "incomplete" : "complete");
       expect(result.facts.length).toBe(failed ? 1 : 2);
     }
   }),
 );
+
 for (const mutate of [
   (u: URL) => {
     u.searchParams.set("page[offset]", "1000");
@@ -502,6 +530,7 @@ for (const mutate of [
     "rejects unsafe/scope-changing/repeated pagination without forwarding credentials",
     () => {
       let calls = 0;
+
       return Effect.gen(function* () {
         const result = yield* get;
         expect(calls).toBe(1);
@@ -514,6 +543,7 @@ for (const mutate of [
             calls++;
             const next = new URL(nextUrl(url));
             mutate(next);
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(request, response(page([record()], next.href))),
             );
@@ -523,8 +553,10 @@ for (const mutate of [
     },
   );
 }
+
 it.effect("marks a third required page incomplete and performs only two calls", () => {
   let calls = 0;
+
   return Effect.gen(function* () {
     const result = yield* get;
     expect(calls).toBe(2);
@@ -534,6 +566,7 @@ it.effect("marks a third required page incomplete and performs only two calls", 
     Effect.provide(
       fixture((request, url) => {
         calls++;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -544,6 +577,7 @@ it.effect("marks a third required page incomplete and performs only two calls", 
     ),
   );
 });
+
 it.effect("rejects upstream record cap violations rather than truncating into success", () =>
   Effect.gen(function* () {
     const result = yield* get;
@@ -558,6 +592,7 @@ for (const length of [undefined, "1", "99999999"]) {
   it.effect(`caps streamed bytes before buffering regardless of Content-Length ${length}`, () => {
     let pulled = 0;
     let cancelled = false;
+
     return Effect.gen(function* () {
       const result = yield* get;
       expect(result.diagnostics.at(-1)?.code).toBe("byte_limit");
@@ -589,9 +624,11 @@ for (const length of [undefined, "1", "99999999"]) {
     );
   });
 }
+
 for (const status of [400, 401, 403, 429, 500, 503, 304, 302, 307]) {
   it.effect(`keeps HTTP ${status} typed and secret-free, never retries`, () => {
     let calls = 0;
+
     return Effect.gen(function* () {
       const result = yield* get;
       expect(calls).toBe(1);
@@ -606,6 +643,7 @@ for (const status of [400, 401, 403, 429, 500, 503, 304, 302, 307]) {
       Effect.provide(
         fixture((request) => {
           calls++;
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -630,6 +668,7 @@ for (const status of [400, 401, 403, 429, 500, 503, 304, 302, 307]) {
     );
   });
 }
+
 it.effect("sanitizes network failures without retaining their causes or requests", () =>
   Effect.gen(function* () {
     const result = yield* get;
@@ -647,6 +686,7 @@ it.effect("sanitizes network failures without retaining their causes or requests
     ),
   ),
 );
+
 it.effect("malformed successful JSON is not empty", () =>
   Effect.gen(function* () {
     const result = yield* get;
@@ -658,6 +698,7 @@ it.effect("malformed successful JSON is not empty", () =>
     ),
   ),
 );
+
 it.effect("bounds malformed-record diagnostics without manufacturing empty data", () =>
   Effect.gen(function* () {
     const result = yield* get;
@@ -675,23 +716,29 @@ it.effect("starting page two does not renew the absolute deadline", () =>
     const releaseFirst = yield* Deferred.make<void>();
     const secondStarted = yield* Deferred.make<void>();
     let calls = 0;
+
     const fiber = yield* get.pipe(
       Effect.provide(
         fixture((request, url) =>
           Effect.gen(function* () {
             calls++;
+
             if (calls === 1) {
               yield* Deferred.succeed(firstStarted, undefined);
               yield* Deferred.await(releaseFirst);
+
               return HttpClientResponse.fromWeb(request, response(page([record()], nextUrl(url))));
             }
+
             yield* Deferred.succeed(secondStarted, undefined);
+
             return yield* Effect.never;
           }),
         ),
       ),
       Effect.forkChild,
     );
+
     yield* Deferred.await(firstStarted);
     yield* TestClock.adjust(9000);
     yield* Deferred.succeed(releaseFirst, undefined);
@@ -721,26 +768,32 @@ for (const interrupt of [false, true]) {
         const started = yield* Deferred.make<void>();
         let calls = 0;
         const signals: AbortSignal[] = [];
+
         const task = get.pipe(
           Effect.provide(
             fixture((request, url, signal) => {
               calls++;
               signals.push(signal);
+
               if (calls === 1)
                 return Effect.succeed(
                   HttpClientResponse.fromWeb(request, response(page([record()], nextUrl(url)))),
                 );
+
               return Effect.gen(function* () {
                 yield* Deferred.succeed(started, undefined);
+
                 return yield* Effect.never;
               });
             }),
           ),
         );
+
         const fiber = yield* task.pipe(Effect.forkChild);
         yield* Deferred.await(started);
         expect(signals[0]?.aborted).toBe(true);
         expect(signals[1]?.aborted).toBe(false);
+
         if (interrupt) {
           yield* Fiber.interrupt(fiber);
           expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true);
@@ -751,21 +804,25 @@ for (const interrupt of [false, true]) {
           expect(result.facts.length).toBe(1);
           expect(result.diagnostics.at(-1)?.code).toBe("timeout");
         }
+
         expect(signals[1]?.aborted).toBe(true);
         yield* TestClock.adjust(20000);
         expect(calls).toBe(2);
       }),
   );
 }
+
 it.effect("deadline covers stalled body consumption and cancels its stream", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     let cancelled = false;
+
     const fiber = yield* get.pipe(
       Effect.provide(
         fixture((request) =>
           Effect.gen(function* () {
             yield* Deferred.succeed(started, undefined);
+
             return HttpClientResponse.fromWeb(
               request,
               new Response(
@@ -781,6 +838,7 @@ it.effect("deadline covers stalled body consumption and cancels its stream", () 
       ),
       Effect.forkChild,
     );
+
     yield* Deferred.await(started);
     yield* TestClock.adjust(10000);
     const result = yield* Fiber.join(fiber);
@@ -789,16 +847,19 @@ it.effect("deadline covers stalled body consumption and cancels its stream", () 
     expect(cancelled).toBe(true);
   }),
 );
+
 for (const stop of ["byte_limit", "timeout", "interrupt"] as const) {
   it.effect(`${stop} aborts before awaiting body cancellation`, () =>
     Effect.gen(function* () {
       const reading = yield* Deferred.make<void>();
       const events: string[] = [];
       const signals: AbortSignal[] = [];
+
       const fiber = yield* get.pipe(
         Effect.provide(
           fixture((request, _url, signal) => {
             signals.push(signal);
+
             const aborted = new Promise<void>((resolve) => {
               signal.addEventListener(
                 "abort",
@@ -809,6 +870,7 @@ for (const stop of ["byte_limit", "timeout", "interrupt"] as const) {
                 { once: true },
               );
             });
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -817,6 +879,7 @@ for (const stop of ["byte_limit", "timeout", "interrupt"] as const) {
                     {
                       pull(controller) {
                         Deferred.doneUnsafe(reading, Effect.void);
+
                         if (stop === "byte_limit")
                           controller.enqueue(new Uint8Array(1024 * 1024 + 1));
                       },
@@ -835,8 +898,11 @@ for (const stop of ["byte_limit", "timeout", "interrupt"] as const) {
         ),
         Effect.forkChild,
       );
+
       yield* Deferred.await(reading);
+
       if (stop !== "byte_limit") expect(signals[0]?.aborted).toBe(false);
+
       if (stop === "interrupt") {
         yield* Fiber.interrupt(fiber);
         expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true);
@@ -846,6 +912,7 @@ for (const stop of ["byte_limit", "timeout", "interrupt"] as const) {
         expect(result.coverage).toBe("failed");
         expect(result.diagnostics.at(-1)?.code).toBe(stop);
       }
+
       expect(signals[0]?.aborted).toBe(true);
       expect(events).toEqual(["abort", "cancel", "cancel settled"]);
       yield* TestClock.adjust(20000);
@@ -868,6 +935,7 @@ it.effect("forces Fetch transport manual redirects through the same real-service
     ),
     Effect.provideService(FetchHttpClient.Fetch, async (_url, options) => {
       expect(options?.redirect).toBe("manual");
+
       return new Response(null, { status: 302, headers: { location: "https://evil.example" } });
     }),
   ),
@@ -875,10 +943,12 @@ it.effect("forces Fetch transport manual redirects through the same real-service
 
 // Conditional revalidation against exact cached representations.
 const lm = "Sun, 06 Sep 2026 23:07:05 GMT";
+
 const conditional304 = new Response(null, { status: 304, headers: { "last-modified": lm } });
 
 it.effect("revalidates a cached page with If-Modified-Since and accepts a matching 304", () => {
   const seen: Array<string | undefined> = [];
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const first = yield* source.predictions("green_b_inbound", 10000);
@@ -903,6 +973,7 @@ it.effect("revalidates a cached page with If-Modified-Since and accepts a matchi
       fixture((request) => {
         const since = request.headers["if-modified-since"];
         seen.push(since);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -921,24 +992,30 @@ it.effect("revalidates a cached page with If-Modified-Since and accepts a matchi
 
 it.effect("evicts old dated page bodies while retaining recent conditional chains", () => {
   const seen: Array<string | undefined> = [];
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
+
     const lookup = (date: number) =>
       source.timetable(
         "green_b_inbound",
         MbtaSource.ServiceDay.make(`2026-09-${String(date).padStart(2, "0")}`),
         10000,
       );
+
     // Twelve two-page scopes fit; a thirteenth dated scope must evict old bodies.
     for (let date = 1; date <= 12; date++) {
       expect((yield* lookup(date)).coverage).toBe("complete");
     }
+
     expect(seen).toEqual(Array.from({ length: 24 }, () => undefined));
+
     for (let date = 1; date <= 12; date++) {
       const cached = yield* lookup(date);
       expect(cached.coverage).toBe("complete");
       expect(cached.metadata.map((m) => m.status)).toEqual([304, 304]);
     }
+
     expect((yield* lookup(13)).coverage).toBe("complete");
     const recent = yield* lookup(12);
     expect(recent.coverage).toBe("complete");
@@ -955,6 +1032,7 @@ it.effect("evicts old dated page bodies while retaining recent conditional chain
       fixture((request, url) => {
         const since = request.headers["if-modified-since"];
         seen.push(since);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -977,6 +1055,7 @@ it.effect("evicts old dated page bodies while retaining recent conditional chain
 
 it.effect("does not condition requests on an unusable Last-Modified validator", () => {
   const seen: Array<string | undefined> = [];
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const first = yield* source.predictions("green_b_inbound", 10000);
@@ -990,6 +1069,7 @@ it.effect("does not condition requests on an unusable Last-Modified validator", 
     Effect.provide(
       fixture((request) => {
         seen.push(request.headers["if-modified-since"]);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -1006,9 +1086,11 @@ it.effect("does not condition requests on an unusable Last-Modified validator", 
 
 it.effect("a 304 for a different representation context is not successful validation", () => {
   const seen: Array<string | undefined> = [];
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     yield* source.timetable("green_b_inbound", MbtaSource.ServiceDay.make("2026-09-06"), 10000);
+
     // A different explicit service day is a different request identity: the
     // cached representation must not be re-served for it.
     const other = yield* source.timetable(
@@ -1016,6 +1098,7 @@ it.effect("a 304 for a different representation context is not successful valida
       MbtaSource.ServiceDay.make("2026-09-07"),
       10000,
     );
+
     expect(seen).toEqual([undefined, undefined]);
     expect(other.coverage).toBe("failed");
     expect(other.diagnostics.at(-1)?.code).toBe("http");
@@ -1024,6 +1107,7 @@ it.effect("a 304 for a different representation context is not successful valida
     Effect.provide(
       fixture((request) => {
         seen.push(request.headers["if-modified-since"]);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(request, new Response(null, { status: 304 })),
         );
@@ -1034,6 +1118,7 @@ it.effect("a 304 for a different representation context is not successful valida
 
 it.effect("reconstructs an omitted-next terminal page from the cached representation", () => {
   const seen: Array<string | undefined> = [];
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const first = yield* source.predictions("green_b_inbound", 10000);
@@ -1052,6 +1137,7 @@ it.effect("reconstructs an omitted-next terminal page from the cached representa
       fixture((request) => {
         seen.push(request.headers["if-modified-since"]);
         const conditional = request.headers["if-modified-since"] === lm;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -1075,6 +1161,7 @@ it.effect("follows a mixed 200/304 chain instead of assuming the cached page cou
   const seen: Array<string | undefined> = [];
   let calls = 0;
   const freshLm = "Sun, 06 Sep 2026 23:37:05 GMT";
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const first = yield* source.predictions("green_b_inbound", 10000);
@@ -1101,6 +1188,7 @@ it.effect("follows a mixed 200/304 chain instead of assuming the cached page cou
         // carries its own fresh validator while page 1 stays revalidatable on lm.
         const lastModified = calls === 4 || calls === 6 ? freshLm : lm;
         const conditional = request.headers["if-modified-since"] === lastModified;
+
         const body =
           calls === 1
             ? page([record()], nextUrl(url))
@@ -1110,6 +1198,7 @@ it.effect("follows a mixed 200/304 chain instead of assuming the cached page cou
                 ? page([record()], nextUrl(url))
                 : // The changed second page: same chain position, fresh content.
                   page([record({ departure_time: "2026-09-07T00:09:00-04:00" })]);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -1130,6 +1219,7 @@ it.effect("a later-page failure discards staged representations from the same tr
   const seen: Array<string | undefined> = [];
   let calls = 0;
   const changedLm = "Sun, 06 Sep 2026 23:37:05 GMT";
+
   return Effect.gen(function* () {
     const source = yield* MbtaSource.Service;
     const first = yield* source.predictions("green_b_inbound", 10000);
@@ -1154,12 +1244,14 @@ it.effect("a later-page failure discards staged representations from the same tr
         const changed = calls === 3;
         const lastModified = changed ? changedLm : lm;
         const conditional = request.headers["if-modified-since"] === lastModified;
+
         const body =
           calls === 1
             ? page([record()], nextUrl(url))
             : calls === 3
               ? page([record({ departure_time: "2026-09-07T00:09:00-04:00" })], nextUrl(url))
               : page([record()]);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,

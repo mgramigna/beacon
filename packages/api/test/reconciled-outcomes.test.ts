@@ -18,14 +18,21 @@ import { SnapshotApplication } from "../src/snapshot.ts";
 import { Snapshot } from "../src/schema.ts";
 
 const key = "0123456789abcdef".repeat(4);
+
 const referenceAt = Date.parse("2030-01-15T12:00:00Z") / 1000;
+
 const today = ServiceDay.make("2030-01-15");
+
 const config = ConfigProvider.layer(
   ConfigProvider.fromUnknown({ DEVICE_KEY: key, MBTA_API_KEY: "synthetic-mbta-key" }),
 );
+
 const auth = DeviceAuth.layer.pipe(Layer.provide(config));
+
 type Transport = Parameters<typeof HttpClient.make>[0];
+
 const page = (data: JsonWire[] = [], next: string | null = null) => ({ data, links: { next } });
+
 const reply = (request: Parameters<Transport>[0], body: JsonWire = page(), status = 200) =>
   Effect.succeed(
     HttpClientResponse.fromWeb(request, new Response(JSON.stringify(body), { status })),
@@ -55,6 +62,7 @@ interface Prediction {
   readonly at: number;
   readonly attributes?: JsonObject;
 }
+
 interface Schedule {
   readonly trip: string;
   readonly at: number;
@@ -73,8 +81,10 @@ const datedEvidence = (
 ) =>
   IdentityEvidence.synthetic((fact) => {
     const day = fact.identity.trip === null ? undefined : days[fact.identity.trip];
+
     if (day === undefined)
       return fallback?.(fact.identity.trip) ?? { _tag: "Unresolved", reason: "missing" };
+
     return { _tag: "Resolved", serviceDay: day };
   });
 
@@ -114,6 +124,7 @@ const transportFor = (
     if (url.pathname === "/predictions")
       return reply(request, page(predictions.map((p) => record(url, p.trip, p.at, p.attributes))));
     const day = url.searchParams.get("filter[date]");
+
     return reply(
       request,
       page(
@@ -123,6 +134,7 @@ const transportFor = (
       ),
     );
   };
+
   return transport;
 };
 
@@ -131,6 +143,7 @@ const snapshotWith = (predictions: ReadonlyArray<Prediction>, schedules: Readonl
     yield* TestClock.setTime(referenceAt * 1000);
     const evidence = datedEvidence({ "trip-65": today, "trip-b": today, "trip-gb": today });
     const api = yield* client(transportFor(predictions, schedules), evidence);
+
     return yield* api.snapshot.get();
   });
 
@@ -142,6 +155,7 @@ it.effect("an established prediction wins its matching schedule", () =>
       [{ trip: "trip-65", at: referenceAt + 300 }],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.state).toBe("available");
     expect(result.reasons).toEqual([]);
@@ -166,6 +180,7 @@ it.effect("established predictions fill individual schedule gaps without merging
         { trip: "trip-b", at: referenceAt + 600 },
       ],
     );
+
     const result = service(body, "65_inbound");
     expect(result.state).toBe("available");
     expect(result.departures.map((d) => [d.departureAt, d.source])).toEqual([
@@ -183,6 +198,7 @@ it.effect("estimated route 65 uncertainty is reported as estimated", () =>
       [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_uncertainty: 300 } }],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures.map((d) => d.source)).toEqual(["estimated"]);
     expect(result.reasons).toContain("estimated");
@@ -196,6 +212,7 @@ it.effect("route 65 uncertainty 301 is predicted with delayed_uncertain", () =>
       [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_uncertainty: 301 } }],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures.map((d) => [d.source, d.flags])).toEqual([
       ["predicted", ["delayed_uncertain"]],
@@ -216,6 +233,7 @@ for (const uncertainty of [null, 120, 299]) {
         ],
         [{ trip: "trip-65", at: referenceAt + 300 }],
       );
+
       expect(service(body, "65_inbound").departures.map((d) => d.source)).toEqual(["predicted"]);
     }),
   );
@@ -227,6 +245,7 @@ it.effect("route 65 uncertainty above 301 suppresses prediction and matching sch
       [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_uncertainty: 302 } }],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toEqual([]);
     expect(result.state).toBe("empty");
@@ -247,6 +266,7 @@ it.effect("green b accepts 60, 120, 360 and missing uncertainty as predicted", (
         ],
         [{ trip: "trip-gb", at: referenceAt + 300 }],
       );
+
       const result = service(body, "green_b_inbound");
       expect(result.departures.map((d) => d.source)).toEqual(["predicted"]);
       expect(result.departures[0]?.flags).toEqual([]);
@@ -260,6 +280,7 @@ it.effect("other green b uncertainty excludes the prediction but permits the sch
       [{ trip: "trip-gb", at: referenceAt + 300, attributes: { departure_uncertainty: 480 } }],
       [{ trip: "trip-gb", at: referenceAt + 300 }],
     );
+
     const result = service(body, "green_b_inbound");
     expect(result.departures.map((d) => [d.source, d.departureAt])).toEqual([
       ["scheduled", referenceAt + 300],
@@ -282,6 +303,7 @@ for (const status of ["CANCELLED", "SKIPPED"] as const) {
         ],
         [{ trip: "trip-65", at: referenceAt + 300 }],
       );
+
       const result = service(body, "65_inbound");
       expect(result.departures).toEqual([]);
       expect(result.state).toBe("empty");
@@ -306,10 +328,12 @@ for (const status of ["CANCELLED", "SKIPPED"] as const) {
             },
           },
         ];
+
         const body = yield* snapshotWith(reverse ? records.reverse() : records, [
           { trip: "trip-65", at: referenceAt + 600 },
           { trip: "trip-b", at: referenceAt + 900 },
         ]);
+
         const result = service(body, "65_inbound");
         expect(result.departures.map((d) => d.departureAt)).toEqual([referenceAt + 900]);
       }),
@@ -329,6 +353,7 @@ for (const offsets of [
           offsets.map((offset) => ({ trip: "trip-65", at: referenceAt + offset })),
           [],
         );
+
         const result = service(body, "65_inbound");
         expect(result.departures).toEqual([]);
         expect(result.state).toBe("unavailable");
@@ -352,6 +377,7 @@ for (const offsets of [
           { trip: "trip-b", at: referenceAt + 900 },
         ],
       );
+
       const result = service(body, "65_inbound");
       expect(result.departures.map((d) => d.departureAt)).toEqual([referenceAt + 900]);
       expect(result.reasons).toContain("invalid_records");
@@ -371,6 +397,7 @@ it.effect("explicit NO_DATA permits the scheduled fallback", () =>
       ],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures.map((d) => [d.source, d.departureAt])).toEqual([
       ["scheduled", referenceAt + 300],
@@ -390,6 +417,7 @@ it.effect("an arrival-only established prediction excludes itself and its matchi
       ],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toEqual([]);
     expect(result.state).toBe("empty");
@@ -408,6 +436,7 @@ it.effect("a resolved null-time cancellation excludes its dated schedule event",
       ],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toEqual([]);
     expect(result.state).toBe("empty");
@@ -420,6 +449,7 @@ it.effect("a past prediction cannot reappear at its later scheduled time", () =>
       [{ trip: "trip-65", at: referenceAt - 10 }],
       [{ trip: "trip-65", at: referenceAt + 300 }],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toEqual([]);
     expect(result.state).toBe("empty");
@@ -438,6 +468,7 @@ it.effect("an established ADDED prediction without a timetable match is selected
       ],
       [],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures.map((d) => [d.source, d.departureAt])).toEqual([
       ["predicted", referenceAt + 300],
@@ -455,6 +486,7 @@ it.effect("a resolved prediction excludes same-key timetables on other service d
         { trip: "trip-b", at: referenceAt + 600, day: ServiceDay.make("2030-01-14") },
       ],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toHaveLength(1);
     expect(result.departures[0]?.source).toBe("predicted");
@@ -470,6 +502,7 @@ it.effect("distinct simultaneous predictions stay distinct with identity tie-bre
       ],
       [],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toHaveLength(2);
     expect(result.departures.every((d) => d.departureAt === referenceAt + 300)).toBe(true);
@@ -492,11 +525,13 @@ const unresolvedCases: ReadonlyArray<[string, Resolution]> = [
   ["conflict", { _tag: "Unresolved", reason: "conflict" }],
   ["ambiguous", { _tag: "Unresolved", reason: "ambiguous" }],
 ];
+
 for (const [reason, resolution] of unresolvedCases) {
   it.effect(`${reason} identity evidence degrades without suppressing the schedule`, () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(referenceAt * 1000);
       const evidence = datedEvidence({}, () => resolution);
+
       const api = yield* client(
         transportFor(
           [{ trip: "trip-65", at: referenceAt + 300 }],
@@ -504,6 +539,7 @@ for (const [reason, resolution] of unresolvedCases) {
         ),
         evidence,
       );
+
       const body = yield* api.snapshot.get();
       const result = service(body, "65_inbound");
       expect(result.departures.map((d) => d.source)).toEqual(["scheduled"]);
@@ -526,6 +562,7 @@ it.effect("no_pickup timetable events remain excluded even with an established p
         },
       ],
     );
+
     const result = service(body, "65_inbound");
     expect(result.departures).toEqual([]);
     expect(result.state).toBe("empty");
@@ -538,6 +575,7 @@ it.effect("an arrival-only timetable row can still have a boarding prediction", 
       [{ trip: "trip-65", at: referenceAt + 300 }],
       [{ trip: "trip-65", at: referenceAt + 300, attributes: { departure_time: null } }],
     );
+
     expect(service(body, "65_inbound").departures.map((d) => d.source)).toEqual(["predicted"]);
   }),
 );
@@ -547,9 +585,11 @@ it("Web composition preserves no-store and the body budget with reconciled predi
   // Web runs in a separate runtime without a test clock: use real-clock-relative
   // Boston service days for the synthetic dated evidence.
   const now = Math.floor(Date.now() / 1000);
+
   const day = ServiceDay.make(
     new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(now * 1000)),
   );
+
   const web = makeWebHandler(
     outcomes(
       transportFor([{ trip: "trip-65", at: now + 300 }], [{ trip: "trip-65", at: now + 300 }]),
@@ -557,12 +597,14 @@ it("Web composition preserves no-store and the body budget with reconciled predi
     ),
     auth,
   );
+
   try {
     const response = await web.handler(
       new Request("http://localhost/v1/snapshot", {
         headers: { authorization: `Bearer ${key}` },
       }),
     );
+
     const text = await response.text();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");

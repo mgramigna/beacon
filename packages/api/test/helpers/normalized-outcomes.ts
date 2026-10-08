@@ -18,10 +18,12 @@ export const testLayerWithSelect = (select: NormalizedOutcomes.Prepared["select"
   Layer.effectContext(
     Effect.gen(function* () {
       const calls = yield* Ref.make(0);
+
       const service = TestService.of({
         prepare: Effect.fn("NormalizedOutcomes.Test.prepare")(function* () {
           yield* Ref.update(calls, (n) => n + 1);
           yield* TestClock.adjust(advance);
+
           return {
             select,
             commit: Effect.fn("NormalizedOutcomes.Test.commit")(() => Effect.void),
@@ -31,6 +33,7 @@ export const testLayerWithSelect = (select: NormalizedOutcomes.Prepared["select"
           return yield* Ref.get(calls);
         }),
       });
+
       return Context.make(NormalizedOutcomes.Service, service).pipe(
         Context.add(TestService, service),
       );

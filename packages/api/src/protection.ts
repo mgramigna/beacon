@@ -58,20 +58,25 @@ export const layerWith = (capacity: number, refillMs: number) =>
         tokens: capacity,
         lastAt: 0,
       });
+
       type Outcome =
         | { readonly _tag: "granted" }
         | { readonly _tag: "rejected"; readonly retryAfterSeconds: number };
+
       return Allowance.of({
         take: Effect.gen(function* () {
           const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+
           const result = yield* Ref.modify<{ tokens: number; lastAt: number }, Outcome>(
             bucket,
             (state): readonly [Outcome, { tokens: number; lastAt: number }] => {
               const elapsed = Math.max(0, nowMs - state.lastAt);
               const tokens = Math.min(capacity, state.tokens + elapsed / refillMs);
+
               if (tokens >= 1) {
                 return [{ _tag: "granted" }, { tokens: tokens - 1, lastAt: nowMs }] as const;
               }
+
               return [
                 {
                   _tag: "rejected",
@@ -81,7 +86,9 @@ export const layerWith = (capacity: number, refillMs: number) =>
               ] as const;
             },
           );
+
           if (result._tag === "granted") return undefined;
+
           return yield* new TooManyRequests({ retryAfterSeconds: result.retryAfterSeconds });
         }).pipe(Effect.withSpan("RequestAllowance.take")),
       });
