@@ -469,6 +469,7 @@ class Controller:
         self._frame = starting_frame()
         self._snapshot = None
         self._last_step_ms = None
+        self._uptime_ms = 0
         self._anchor_elapsed_ms = 0
         self._poll_elapsed_ms = 0
         self._cycle_elapsed_ms = 0
@@ -485,6 +486,15 @@ class Controller:
         self.next_fetch_in_ms = 0
         self.accepted = None
         self.status = 'starting'
+        self.diagnostic_reason = 'starting'
+
+    @property
+    def uptime_seconds(self):
+        return self._uptime_ms // 1000
+
+    @property
+    def accepted_age_seconds(self):
+        return None if self._snapshot is None else self._anchor_elapsed_ms // 1000
 
     def _current_seconds(self):
         return (self._snapshot['clock']['referenceAt'] + CLOCK_MARGIN_SECONDS
@@ -584,6 +594,7 @@ class Controller:
         else:
             self._jitter_seed = now_ms % (MAX_JITTER_MS + 1)
         self._last_step_ms = now_ms
+        self._uptime_ms += elapsed
 
         if self._snapshot is not None:
             self._anchor_elapsed_ms += elapsed
@@ -606,9 +617,20 @@ class Controller:
             try:
                 snapshot = _snapshot(outcome)
             except (ValueError, TypeError, KeyError, OverflowError, UnicodeError):
+                failure = outcome.get('failure') if isinstance(outcome, dict) else None
+                status = outcome.get('status') if isinstance(outcome, dict) else None
+                if failure in ('configuration', 'transport', 'framing'):
+                    self.diagnostic_reason = failure
+                elif status in (401, 403):
+                    self.diagnostic_reason = 'configuration'
+                elif type(status) is int and status != 200:
+                    self.diagnostic_reason = 'http'
+                else:
+                    self.diagnostic_reason = 'contract'
                 self._fail(outcome, now_ms)
             else:
                 self.accepted = self._accept(snapshot)
+                self.diagnostic_reason = 'accepted' if self.accepted else 'clock'
                 if not self.accepted:
                     self._fail({'failure': 'clock'}, now_ms)
 

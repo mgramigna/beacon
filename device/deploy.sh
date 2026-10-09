@@ -8,6 +8,7 @@ MANIFEST=.beacon-manifest
 OWNED=(
   beacon_app.py
   beacon_network.py
+  beacon_diagnostics.py
   code.py
   certs/gts-root-r1.pem
   lib/BUNDLE.txt

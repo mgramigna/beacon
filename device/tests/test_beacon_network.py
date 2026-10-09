@@ -81,7 +81,7 @@ class NetworkTest(unittest.TestCase):
         for name, values in invalid.items():
             for value in values:
                 with self.subTest(name=name, value=value), patch.dict(self.settings, {name: value}):
-                    self.assertEqual(self.network.fetch(), {'failure': 'configuration'})
+                    self.assertEqual(self.network.fetch(), {'failure': 'configuration', 'stage': 'configuration', 'error': 'none'})
         self.radio.connect.assert_not_called()
         self.modules['ssl'].create_default_context.assert_not_called()
         self.modules['socketpool'].SocketPool.assert_not_called()
@@ -89,22 +89,66 @@ class NetworkTest(unittest.TestCase):
         self.response.close.assert_not_called()
         self.close_pool.assert_not_called()
 
+    def test_exception_categories_at_each_operation_stage(self):
+        operations = (
+            ('configuration', self.getenv),
+            ('wifi', self.radio.connect),
+            ('tls', self.context.load_verify_locations),
+            ('pool', self.modules['socketpool'].SocketPool),
+            ('pool', self.modules['adafruit_requests'].Session),
+            ('request', self.session.get),
+            ('headers', None),
+            ('body', self.response.iter_content),
+        )
+        categories = (
+            (MemoryError, 'memory'), (OSError, 'os'), (ValueError, 'value'),
+            (RuntimeError, 'runtime'), (TypeError, 'other'),
+        )
+        for stage, operation in operations:
+            for exception, error in categories:
+                with self.subTest(stage=stage, exception=exception):
+                    secret_error = exception(str(self.settings))
+                    if operation is None:
+                        with patch.object(self.network, 'validate_headers',
+                                          side_effect=secret_error):
+                            outcome = self.network.fetch()
+                    else:
+                        original = operation.side_effect
+                        operation.side_effect = secret_error
+                        try:
+                            outcome = self.network.fetch()
+                        finally:
+                            operation.side_effect = original
+                    self.assertEqual(outcome, {
+                        'failure': 'transport', 'stage': stage, 'error': error,
+                    })
+                    for secret in self.settings.values():
+                        self.assertNotIn(secret, repr(outcome))
+
+    def test_invalid_status_has_no_exception_category(self):
+        self.response.status_code = '200'
+        self.assertEqual(self.network.fetch(), {
+            'failure': 'transport', 'stage': 'headers', 'error': 'none',
+        })
+        self.response.iter_content.assert_not_called()
+        self.assert_cleaned_up()
+
     def test_pre_response_error_redacts_secrets_and_releases_pool(self):
         self.session.get.side_effect = RuntimeError(str(self.settings))
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'request', 'error': 'runtime'})
         self.response.close.assert_not_called()
         self.close_pool.assert_called_once_with(self.pool, release_references=True)
 
     def test_wifi_error_redacts_secrets_without_pool(self):
         self.radio.connect.side_effect = RuntimeError(str(self.settings))
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'wifi', 'error': 'runtime'})
         self.session.get.assert_not_called()
         self.response.close.assert_not_called()
         self.close_pool.assert_not_called()
 
     def test_missing_trust_anchor_fails_closed(self):
         self.root_file.side_effect = OSError('missing anchor')
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'tls', 'error': 'os'})
         self.modules['socketpool'].SocketPool.assert_not_called()
         self.session.get.assert_not_called()
         self.close_pool.assert_not_called()
@@ -114,7 +158,7 @@ class NetworkTest(unittest.TestCase):
             yield b'{'
             raise OSError(str(self.settings))
         self.response.iter_content.return_value = chunks()
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'body', 'error': 'os'})
         self.assert_cleaned_up()
 
     def test_redirect_reported_without_following_or_reading_body(self):
@@ -148,18 +192,18 @@ class NetworkTest(unittest.TestCase):
 
     def test_oversized_declared_body_rejected_before_read(self):
         self.response.headers['Content-Length'] = '8193'
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'headers', 'error': 'value'})
         self.response.iter_content.assert_not_called()
         self.assert_cleaned_up()
 
     def test_body_exceeding_declared_length_rejected(self):
         self.response.iter_content.return_value = iter((b'{}', b'x'))
-        self.assertEqual(self.network.fetch(), {'failure': 'framing'})
+        self.assertEqual(self.network.fetch(), {'failure': 'framing', 'stage': 'body', 'error': 'none'})
         self.assert_cleaned_up()
 
     def test_truncated_body_rejected(self):
         self.response.iter_content.return_value = iter((b'{',))
-        self.assertEqual(self.network.fetch(), {'failure': 'framing'})
+        self.assertEqual(self.network.fetch(), {'failure': 'framing', 'stage': 'body', 'error': 'none'})
         self.assert_cleaned_up()
 
     def test_cleanup_errors_do_not_replace_success_or_skip_pool_cleanup(self):
@@ -172,7 +216,7 @@ class NetworkTest(unittest.TestCase):
         self.response.iter_content.side_effect = OSError(str(self.settings))
         self.response.close.side_effect = OSError('close failed')
         self.close_pool.side_effect = OSError('pool close failed')
-        self.assertEqual(self.network.fetch(), {'failure': 'transport'})
+        self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'body', 'error': 'os'})
         self.assert_cleaned_up()
 
 

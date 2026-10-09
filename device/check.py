@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PRODUCTION_FILES = tuple(ROOT / name for name in ("code.py", "beacon_app.py", "beacon_network.py"))
+PRODUCTION_FILES = tuple(ROOT / name for name in ("code.py", "beacon_app.py", "beacon_network.py", "beacon_diagnostics.py"))
 DIAGNOSTIC_FILES = (ROOT / "first-light.py",)
 BOARD_FILES = PRODUCTION_FILES + DIAGNOSTIC_FILES
 HOST_TOOL_FILES = (ROOT / "probe" / "server.py",)
@@ -25,6 +25,8 @@ CIRCUITPYTHON_MODULES = {
     "socketpool",
     "ssl",
     "wifi",
+    "struct",
+    "microcontroller",
 }
 LOCAL_MODULES = {path.stem for path in PRODUCTION_FILES}
 SECRET_FILE_NAMES = {"settings.toml", "secrets.py"}
