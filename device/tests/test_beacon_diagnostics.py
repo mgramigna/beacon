@@ -218,7 +218,7 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn('free_bytes ' + str(UNKNOWN - 1), self.dump())
         self.assertEqual(len(FIELDS), 12)
 
-    def test_module_dump_exposes_live_ram_after_stopping_application(self):
+    def test_module_dump_exposes_live_ram_only_inside_same_vm(self):
         self.failure(60)
         output = io.StringIO()
         with patch.object(beacon_diagnostics, '_live_journal', self.journal), contextlib.redirect_stdout(output):

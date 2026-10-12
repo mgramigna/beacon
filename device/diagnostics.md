@@ -61,8 +61,9 @@ before resetting or disconnecting it. Persistence requires three failed fetches
 and obeys the write gate described below; some failures need longer to qualify.
 
 Connecting USB may require interrupting the board's USB power. That loses the RAM
-history but should retain already committed NVM records. If USB can be attached
-without interrupting power, prefer that to preserve the live RAM history too.
+history but should retain already committed NVM records. Attaching USB without
+interrupting power preserves the current run until it is stopped, but the REPL
+procedure below retrieves only persisted evidence.
 
 On macOS, find the serial port:
 
@@ -81,9 +82,17 @@ beacon_diagnostics.dump()
 ```
 
 Copy the `BEACON_DIAGNOSTICS` and `BEACON_HISTORY` lines. The helper itself makes
-no network requests and performs no writes. In the same run, it includes the live
-RAM history; after restarting, it reads the saved incident/checkpoint. To inspect
-only the saved records, use `beacon_diagnostics.dump(saved_only=True)`.
+no network requests and performs no writes. On the pinned CircuitPython 10.3.0,
+ending `code.py` tears down its Python VM/heap before entering a newly initialized
+REPL. Consequently, this procedure reads the saved incident/checkpoint, **not the
+stopped application's RAM history**, even without a power interruption.
+
+`dump()` includes the eight-observation RAM journal only when called inside the
+same running VM that opened it. This is useful for an approved in-process probe,
+not for retrieving the production application's state after Ctrl-C. The ordinary
+serial `BEACON_HISTORY fetch` lines can be captured while the application runs.
+`dump(saved_only=True)` explicitly reads persisted records regardless of any live
+journal in the caller's VM.
 
 Exit `screen` using **Ctrl-A**, then **K**, then confirm. Press the board's Reset
 button to resume normal operation. Do not print settings, network outcomes,
@@ -117,6 +126,8 @@ controller rejection after transport. `complete` identifies accepted data or a
 completed non-200 HTTP response; `unknown` covers unavailable classifications.
 
 The main loop also prints each latest observation as `BEACON_HISTORY fetch ...`.
+RAM observations and pending writes are lost when `code.py` ends, including when
+Ctrl-C transfers execution to the REPL.
 The boot log prints saved evidence before starting requests. A saved observation
 is historical: compare `run` identifiers before interpreting uptime values, and
 do not mistake an old incident for evidence of a failure in the current run.

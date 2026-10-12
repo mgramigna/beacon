@@ -218,14 +218,14 @@ def _board_storage():
 
 
 def open_journal():
-    """Retain the live RAM journal for retrieval after Ctrl-C in the REPL."""
+    """Retain the RAM journal for callers inside this VM, not after code.py exits."""
     global _live_journal
     _live_journal = Journal(_board_storage())
     return _live_journal
 
 
 def dump(saved_only=False):
-    """Read live and saved evidence, or only saved evidence after a restart."""
+    """Read this VM's live journal, if any; a fresh REPL reads saved evidence."""
     journal = _live_journal if not saved_only else None
     if journal is None:
         journal = Journal(_board_storage())

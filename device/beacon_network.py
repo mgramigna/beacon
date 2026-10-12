@@ -3,7 +3,7 @@
 import os
 
 import adafruit_requests
-from adafruit_connection_manager import connection_manager_close_all
+import adafruit_connection_manager as cm
 import socketpool
 import ssl
 import wifi
@@ -11,6 +11,18 @@ import wifi
 from beacon_app import validate_headers
 
 URL = "https://beacon-api-psi.vercel.app/v1/snapshot"
+
+
+def _dispose_dedicated_pool(pool):
+    # Pinned ConnectionManager 3.1.8's release_references=True assumes a radio
+    # helper registration: its key-map pop raises for raw SocketPool instances
+    # before unregistering the manager. Use public socket cleanup, then remove
+    # the sole raw-pool retention root even if socket cleanup raises. Keep this
+    # version-specific private access confined to this compatibility adapter.
+    try:
+        cm.connection_manager_close_all(pool, release_references=False)
+    finally:
+        cm._global_connection_managers.pop(pool, None)
 
 
 def fetch():
@@ -35,6 +47,7 @@ def fetch():
         with open("/certs/gts-root-r1.pem", "r") as root_file:
             context.load_verify_locations(cadata=root_file.read())
         stage = "pool"
+        # A fresh dedicated pool prevents reuse even when previous cleanup failed.
         pool = socketpool.SocketPool(wifi.radio)
         session = adafruit_requests.Session(pool, context)
         # No configurable URL or redirect destination can receive the bearer key.
@@ -93,6 +106,6 @@ def fetch():
         finally:
             if pool is not None:
                 try:
-                    connection_manager_close_all(pool, release_references=True)
+                    _dispose_dedicated_pool(pool)
                 except Exception:
                     pass

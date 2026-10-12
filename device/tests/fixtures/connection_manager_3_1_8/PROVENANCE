@@ -1,0 +1,4 @@
+Host-only, unmodified upstream source; never deploy this fixture to the board.
+Source: https://github.com/adafruit/Adafruit_CircuitPython_ConnectionManager/blob/3.1.8/adafruit_connection_manager.py
+SHA-256: 65e2426c2d9ad44a1428c6ce547f4dfbd1f0b02f3a1a75b0274bb4c975f1c18b
+Verified against upstream tag 3.1.8. LICENSE is the full upstream MIT license from that tag.

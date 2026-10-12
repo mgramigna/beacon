@@ -29,6 +29,8 @@ class NetworkTest(unittest.TestCase):
         self.radio = self.modules['wifi'].radio
         self.radio.connected = False
         self.pool = self.modules['socketpool'].SocketPool.return_value
+        self.registry = {self.pool: Mock()}
+        self.modules['adafruit_connection_manager']._global_connection_managers = self.registry
         self.context = self.modules['ssl'].create_default_context.return_value
         self.session = self.modules['adafruit_requests'].Session.return_value
         self.response = self.session.get.return_value
@@ -43,7 +45,8 @@ class NetworkTest(unittest.TestCase):
 
     def assert_cleaned_up(self):
         self.response.close.assert_called_once_with()
-        self.close_pool.assert_called_once_with(self.pool, release_references=True)
+        self.close_pool.assert_called_once_with(self.pool, release_references=False)
+        self.assertNotIn(self.pool, self.registry)
 
     def test_production_request_tls_and_success_cleanup(self):
         self.settings['BEACON_URL'] = 'https://untrusted.invalid/'
@@ -55,6 +58,8 @@ class NetworkTest(unittest.TestCase):
         self.root_file.assert_called_once_with('/certs/gts-root-r1.pem', 'r')
         self.context.load_verify_locations.assert_called_once_with(cadata='test trust anchor')
         self.modules['socketpool'].SocketPool.assert_called_once_with(self.radio)
+        self.modules['adafruit_connection_manager'].get_radio_socketpool.assert_not_called()
+        self.modules['adafruit_connection_manager'].get_connection_manager.assert_not_called()
         self.modules['adafruit_requests'].Session.assert_called_once_with(self.pool, self.context)
         self.session.get.assert_called_once_with(
             'https://beacon-api-psi.vercel.app/v1/snapshot', timeout=2,
@@ -84,7 +89,7 @@ class NetworkTest(unittest.TestCase):
                     self.assertEqual(self.network.fetch(), {'failure': 'configuration', 'stage': 'configuration', 'error': 'none'})
         self.radio.connect.assert_not_called()
         self.modules['ssl'].create_default_context.assert_not_called()
-        self.modules['socketpool'].SocketPool.assert_not_called()
+        self.modules['adafruit_connection_manager'].get_radio_socketpool.assert_not_called()
         self.session.get.assert_not_called()
         self.response.close.assert_not_called()
         self.close_pool.assert_not_called()
@@ -137,7 +142,8 @@ class NetworkTest(unittest.TestCase):
         self.session.get.side_effect = RuntimeError(str(self.settings))
         self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'request', 'error': 'runtime'})
         self.response.close.assert_not_called()
-        self.close_pool.assert_called_once_with(self.pool, release_references=True)
+        self.close_pool.assert_called_once_with(self.pool, release_references=False)
+        self.assertNotIn(self.pool, self.registry)
 
     def test_wifi_error_redacts_secrets_without_pool(self):
         self.radio.connect.side_effect = RuntimeError(str(self.settings))
@@ -149,7 +155,7 @@ class NetworkTest(unittest.TestCase):
     def test_missing_trust_anchor_fails_closed(self):
         self.root_file.side_effect = OSError('missing anchor')
         self.assertEqual(self.network.fetch(), {'failure': 'transport', 'stage': 'tls', 'error': 'os'})
-        self.modules['socketpool'].SocketPool.assert_not_called()
+        self.modules['adafruit_connection_manager'].get_radio_socketpool.assert_not_called()
         self.session.get.assert_not_called()
         self.close_pool.assert_not_called()
 
