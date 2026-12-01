@@ -2,7 +2,7 @@ import type { JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { NormalizedOutcomes } from "../src/normalized-outcomes.ts";
 import { Pipeline } from "../src/pipeline.ts";
 

@@ -1,6 +1,6 @@
 import { Layer } from "effect";
-import { HttpRouter, HttpServer } from "effect/unstable/http";
-import { HttpApiBuilder, HttpApiSwagger } from "effect/unstable/httpapi";
+import { HttpRouter, HttpServer } from "effect/http";
+import { HttpApiBuilder, HttpApiSwagger } from "effect/http-api";
 import { DeviceAuth } from "./auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "./http.ts";
 import { NormalizedOutcomes } from "./normalized-outcomes.ts";
@@ -34,14 +34,8 @@ export const applicationLayer = <E, EW>({
   return application;
 };
 
-/** Shared Web adapter for hosted entrypoints and tests.
+/** Shared Web adapter for tests.
  * Finish requests and consume/cancel their bodies before awaiting dispose().
  */
-export const makeWebHandler = <E, EW>(
-  dependencies: ApplicationDependencies<E, EW>,
-  options: { readonly disableLogger?: boolean | undefined } = {},
-) =>
-  HttpRouter.toWebHandler(applicationLayer(dependencies), {
-    // Quiet by default for tests; hosting entrypoints enable request logging.
-    disableLogger: options.disableLogger ?? true,
-  });
+export const makeWebHandler = <E, EW>(dependencies: ApplicationDependencies<E, EW>) =>
+  HttpRouter.toWebHandler(applicationLayer(dependencies), { disableLogger: true });

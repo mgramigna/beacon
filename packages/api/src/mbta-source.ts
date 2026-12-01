@@ -11,7 +11,7 @@ import {
   Scope,
   Stream,
 } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 export const FixedService = Schema.Literals(["green_b_inbound", "green_b_outbound", "65_inbound"]);
 
@@ -674,7 +674,7 @@ export const layerWithKey = (key: string) => Layer.effect(Service, make(key));
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const secret = yield* Config.redacted("MBTA_API_KEY").pipe(
+    const secret = yield* Config.Redacted("MBTA_API_KEY").pipe(
       Effect.mapError(() => new ConfigurationError()),
     );
 

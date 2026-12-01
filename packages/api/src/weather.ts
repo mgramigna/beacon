@@ -10,7 +10,7 @@ import {
   Stream,
   SynchronizedRef,
 } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { WeatherOutcome, WeatherPeriod } from "./schema.ts";
 
 /** A request-local weather view. Acquisition finishes before the shared snapshot
@@ -406,11 +406,11 @@ export const layerWithOptions = (options: Options) =>
     }),
   );
 
-const latitudeConfig = Config.number("WEATHER_LATITUDE");
+const latitudeConfig = Config.Number("WEATHER_LATITUDE");
 
-const longitudeConfig = Config.number("WEATHER_LONGITUDE");
+const longitudeConfig = Config.Number("WEATHER_LONGITUDE");
 
-const userAgentConfig = Config.string("NWS_USER_AGENT");
+const userAgentConfig = Config.String("NWS_USER_AGENT");
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {

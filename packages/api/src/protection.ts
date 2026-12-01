@@ -1,5 +1,5 @@
 import { Context, DateTime, Effect, Layer, Ref, Schema } from "effect";
-import { HttpApiSchema } from "effect/unstable/httpapi";
+import { HttpApiSchema } from "effect/http-api";
 
 /** Rejection of an authenticated request that exceeded the instance-local allowance.
  * The retry hint is the bounded, rounded wait until the next request is granted. */

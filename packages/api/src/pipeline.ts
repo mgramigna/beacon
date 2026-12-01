@@ -1,5 +1,5 @@
 import { Config, Layer } from "effect";
-import { FetchHttpClient, HttpClient } from "effect/unstable/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { IdentityEvidence } from "./identity-evidence.ts";
 import { GtfsRtEvidence } from "./gtfs-rt-evidence.ts";
 import { MbtaSource } from "./mbta-source.ts";
@@ -60,7 +60,7 @@ export const liveOutcomes = (
 
 /** Explicit mode selection. Presence of an MBTA key alone must not switch
  * modes: the default stays fixture. */
-export const modeConfig = Config.literals(["fixture", "engine", "live"], "BEACON_MODE").pipe(
+export const modeConfig = Config.Literals(["fixture", "engine", "live"], "BEACON_MODE").pipe(
   Config.withDefault("fixture"),
 );
 
