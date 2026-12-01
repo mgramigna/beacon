@@ -1,13 +1,8 @@
 import { expect, it } from "@effect/vitest";
-import { ConfigProvider, Effect, Fiber, Layer } from "effect";
+import { ConfigProvider, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpServer,
-} from "effect/unstable/http";
-import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpServer } from "effect/http";
+import { HttpApiMiddleware, HttpApiTest } from "effect/http-api";
 import { DeviceAuth } from "../src/auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { Pipeline } from "../src/pipeline.ts";
@@ -216,21 +211,25 @@ it.effect("serves normalized simulated NWS data through the authenticated API", 
   });
 });
 
-it.effect("bounds a cold hung weather acquisition without losing transit or clock", () => {
-  const hungTransport: Transport = () => Effect.never;
+it.effect("bounds a cold hung weather acquisition without losing transit or clock", () =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
 
-  const hungWeather = Weather.layerWithOptions({
-    latitude: 42.1,
-    longitude: -71.2,
-    userAgent: "Beacon acceptance (test@example.com)",
-  }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(hungTransport))));
+    // Signal once the request is parked upstream so the deadline is armed before time advances.
+    const hungTransport: Transport = () =>
+      Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
 
-  return Effect.gen(function* () {
+    const hungWeather = Weather.layerWithOptions({
+      latitude: 42.1,
+      longitude: -71.2,
+      userAgent: "Beacon acceptance (test@example.com)",
+    }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(hungTransport))));
+
     yield* TestClock.setTime(referenceAt * 1000);
     const upstream = countingFixture();
     const api = yield* client(Pipeline.fixtureOutcomes(upstream.layer), key, hungWeather);
     const pending = yield* Effect.forkChild(api.snapshot.get());
-    yield* Effect.yieldNow;
+    yield* Deferred.await(reached);
     yield* TestClock.adjust("8 seconds");
     const body = yield* Fiber.join(pending);
     expect(body.clock).toEqual({ referenceAt: referenceAt + 8, utcOffsetSeconds: -18000 });
@@ -238,8 +237,8 @@ it.effect("bounds a cold hung weather acquisition without losing transit or cloc
     expect(body.weather.periods).toEqual([]);
 
     for (const outcome of Object.values(body.services)) expect(outcome.state).toBe("available");
-  });
-});
+  }),
+);
 
 it.effect("revalidates cached timetable pages conditionally after the refresh age", () =>
   Effect.gen(function* () {

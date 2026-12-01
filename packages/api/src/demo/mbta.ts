@@ -1,5 +1,5 @@
 import { Clock, Effect, Layer, Schema } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { IdentityEvidence } from "../identity-evidence.ts";
 import { ServiceDay } from "../mbta-source.ts";
 

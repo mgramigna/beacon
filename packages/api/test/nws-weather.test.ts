@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { Weather } from "../src/weather.ts";
 
 const start = Date.parse("2030-01-15T12:00:00Z") / 1000;

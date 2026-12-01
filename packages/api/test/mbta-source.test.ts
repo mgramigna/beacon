@@ -1,12 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientResponse,
-} from "effect/unstable/http";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { MbtaSource } from "../src/mbta-source.ts";
 
 import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";

@@ -64,7 +64,7 @@ establish adapter behavior only, not observed production behavior.
   pagination evidence remain complete. Present malformed/conflicting terminal
   evidence cannot be overridden by an empty or short page. The second-page and
   adversarial metadata variants are synthetic, not additional live observations.
-- `MBTA_API_KEY` is required via `Config.redacted`; empty, whitespace and
+- `MBTA_API_KEY` is required via `Config.Redacted`; empty, whitespace and
   non-header-safe values fail with a value-free configuration error. As with other
   Effect string config, providers may stringify scalar values. This validates
   local header safety, not remote key authenticity.

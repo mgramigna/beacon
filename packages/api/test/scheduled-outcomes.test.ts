@@ -2,13 +2,8 @@ import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpServer,
-} from "effect/unstable/http";
-import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpServer } from "effect/http";
+import { HttpApiMiddleware, HttpApiTest } from "effect/http-api";
 import { DeviceAuth } from "../src/auth.ts";
 import { IdentityEvidence } from "../src/identity-evidence.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";

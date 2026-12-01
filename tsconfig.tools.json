@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.shared.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".tsbuild/tools",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["alchemy.run.ts", "infra/**/*.ts"],
+  "references": [{ "path": "packages/api" }]
+}

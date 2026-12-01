@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Exit, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { HttpClientRequest, HttpServer } from "effect/unstable/http";
-import { HttpApiMiddleware, HttpApiTest } from "effect/unstable/httpapi";
+import { HttpClientRequest, HttpServer } from "effect/http";
+import { HttpApiMiddleware, HttpApiTest } from "effect/http-api";
 import { DeviceAuth } from "../src/auth.ts";
 import { SnapshotApi, SnapshotHandlersLive } from "../src/http.ts";
 import { Departure, ServiceOutcome, ServiceOutcomes, Snapshot } from "../src/schema.ts";

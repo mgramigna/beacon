@@ -2,7 +2,7 @@
 
 Authenticated Effect v4 `GET /v1/snapshot` serving the strict combined v1 clock, transit, and weather contract, backed by the complete source-driven transit pipeline: validated MBTA source generations, instance-local refresh coordination with cooldowns and conditional revalidation, identity evidence and retained exclusions, final reconciliation/selection, request protection and authentication — all behind one application boundary. Default development runs the real pipeline over offline clock-relative fixtures; live MBTA access is an explicit opt-in. Weather is independent of transit: fixture modes use deterministic weather, while explicit live mode uses the cached NWS adapter. This is **not a production deployment or a fully validated live prediction system**: ordinary live V3 predictions still carry no proven service day (see [scheduled composition and identity evidence](./scheduled-outcomes.md)).
 
-## Local development (Node 24)
+## Local development
 
 Install with `bun install`. Create `packages/api/.env` with restrictive permissions (`umask 077` before creating it):
 
@@ -17,33 +17,27 @@ WEATHER_LONGITUDE=<approved representative point longitude>
 # Printable identifying contact, as required by NWS (email or website).
 NWS_USER_AGENT=Beacon weather (<your contact>)
 
-# Optional: 0-65535, default 3000; 0 selects an ephemeral port (printed at startup).
-PORT=3000
-
 # Optional: fixture (default) | engine | live. See "Mode selection".
 # BEACON_MODE=live
 ```
 
 Generate keys with a cryptographically secure generator (for example `openssl rand -hex 32`); values above are placeholders, not accepted credentials. `.env` files are ignored by Git; never commit, share, or log them.
 
-### Commands
+### Running locally
 
-| Command (root or `bun run --filter @beacon/api …`) | Mode                    | Needs `MBTA_API_KEY` |
-| -------------------------------------------------- | ----------------------- | -------------------- |
-| `dev`                                              | fixture (watch)         | no                   |
-| `dev:engine`                                       | engine scenario (watch) | no                   |
-| `dev:live`                                         | live (watch)            | **yes**              |
-| `start` / `start:live`                             | same without watch      | no / **yes**         |
+`bun run dev` at the repository root runs the Cloudflare Worker from [`infra/worker.ts`](../../infra/worker.ts) locally with `alchemy dev`. That is the same workerd runtime and the same `applicationLayer`/pipeline composition that production uses. It loads `packages/api/.env`, keeps local stack state in the ignored `.alchemy/` directory and serves `http://localhost:3000`. If port 3000 is busy, it fails rather than moving to another port.
 
-`bun run dev` at the root runs every workspace watcher. The exact listener invocation is `node --watch --experimental-strip-types --env-file-if-exists=.env src/server.ts` under Node 24; Bun only orchestrates scripts. Changes to imported TypeScript files restart the listener. Restart manually after editing `.env`. SIGINT/SIGTERM and watch reload stop accepting connections and cancel active sockets/request bodies before disposing the application; repeated start/stop must not leak handles. Hosted deployments use `src/index.ts` instead: a Web Standard `fetch` export over the same `web.ts` application composition. Vercel's runtime captures `listen()` calls to re-bind servers on an internal port and discards the callback, which the Effect adapter needs to resolve before attaching request handling — a hosted listener would accept connections and never answer — so hosting skips `listen()` entirely. Local and hosted behavior share the `applicationLayer`/pipeline compositions, not the serving mechanism.
+Select a mode for one run from the shell, for example `BEACON_MODE=engine bun run dev` or `BEACON_MODE=live bun run dev` (live needs `MBTA_API_KEY` and the weather settings), or set `BEACON_MODE` in `.env`.
 
-The listener binds only `127.0.0.1`. A local HTTP listener is **not production HTTPS and is not safe credential transport over an untrusted network**; never expose or forward it publicly. Missing/invalid configuration fails startup closed with a nonzero exit.
+Edits to imported source files rebuild and restart the Worker. Restart manually after editing `.env`. Missing or invalid configuration fails startup closed with a redacted error, and the dev server retries on the next file change.
+
+The dev server listens only on loopback (`127.0.0.1` and `::1`). It is **not production HTTPS and is not safe credential transport over an untrusted network**; never expose or forward it publicly.
 
 ### Mode selection
 
 - **fixture (default)** — the real transit pipeline plus deterministic `available` weather over a clock-relative synthetic MBTA transport: full-day timetable pages per Boston D−1/D/D+1 with conditional `If-Modified-Since`/304 revalidation, and V3-shaped predictions that carry no service-day proof, exactly like the pinned live serializer. Needs no MBTA key, performs no external MBTA requests, and ignores any configured `MBTA_API_KEY`.
 - **engine** — the same fixture transport, deterministic `partial` weather, plus a clearly labeled **synthetic dated-evidence provider** (trip identifiers embed a date). This demonstrates prediction precedence/uncertainty rules whose event identity the current public V3 facts cannot establish. It is a synthetic proof input, **never** a claim about live V3 payloads.
-- **live** — the version-pinned MBTA V3 adapter and NWS hourly adapter, with `MBTA_API_KEY`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `NWS_USER_AGENT`, and `DEVICE_KEY` read through Effect `Config`. The coordinates are one owner-approved representative point and are never logged. Missing or invalid live configuration fails closed before the listener opens; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
+- **live** — the version-pinned MBTA V3 adapter and NWS hourly adapter, with `MBTA_API_KEY`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `NWS_USER_AGENT`, and `DEVICE_KEY` read through Effect `Config`. The coordinates are one owner-approved representative point and are never logged. Missing or invalid live configuration fails startup closed; there is no silent fallback to fixtures. Presence of a key alone never selects live mode — the default stays fixture until `BEACON_MODE=live`.
 
 The startup log names the mode; credentials are never printed.
 
@@ -75,7 +69,7 @@ Representative server-encoded responses for all weather states, extreme values, 
 
 ## Troubleshooting
 
-- **401** — the bearer key is absent, malformed, or wrong. Keys are exactly 64 hexadecimal characters. Invalid credentials never reach cached data or the MBTA; check that the server's `.env` and your shell agree, then restart the listener.
+- **401** — the bearer key is absent, malformed, or wrong. Keys are exactly 64 hexadecimal characters. Invalid credentials never reach cached data or the MBTA; check that the server's `.env` and your shell agree, then restart `bun run dev`.
 - **Local 429** — the instance-local allowance (capacity four, refilled by one request every 15 seconds) rejected excess authenticated polling **before** any transit work. The `Retry-After` header reports the wait. This is protection, not upstream state.
 - **MBTA cooldown** — with `BEACON_MODE=live`, upstream 401/403 pauses MBTA authentication for five minutes and 429 pauses all MBTA requests until the usable `Retry-After`/reset (60 seconds fallback); ordinary failures cool down their lookup scope for 30 seconds. The snapshot still answers 200 with `realtime_unavailable`/`lookup_failed` degradation instead of forwarding the upstream status.
 - **Scheduled/degraded results** — departures with `"source": "scheduled"` and `scheduled` in `reasons` come from timetables, not live tracking; `realtime_unavailable` plus `invalid_records` report that predictions existed but could not be used (today: no proven service day, see below). Stale-but-eligible cached data after a failed refresh is flagged `stale`.
@@ -97,23 +91,35 @@ Representative server-encoded responses for all weather states, extreme values, 
 - `auth.ts`: `DeviceAuth.Service` HttpApi bearer middleware and `DeviceAuth.layer` configuration-backed implementation. Authentication runs before snapshot access, including cached data.
 - `protection.ts`: the instance-local device request allowance: capacity four, refilled by one request every 15 seconds, using the runtime clock so tests stay deterministic. Rejected excess fails with `TooManyRequests` (HTTP 429 with `Retry-After`) and consumes nothing.
 - `http.ts`: `SnapshotApi`, group `snapshot`, endpoint `get`, and thin `SnapshotHandlersLive`.
-- `node.ts`: the scoped Node 24 listener; `serve({ outcomes, auth, weather })` builds the application before opening the socket, closes/stops accepting connections on scope exit, and awaits socket/body cleanup before application disposal. `serverLayer({ outcomes, auth, weather })` wraps the same listener as a launchable layer.
-- `web.ts`: `applicationLayer({ outcomes, auth, weather })` requires explicit dependencies, with no synthetic defaults. `makeWebHandler(dependencies, { disableLogger? })` is the shared hosted/test constructor returning a Web `handler` and explicit async `dispose`. Request logging is disabled by default; the hosted entrypoint enables it. Finish requests and consume or cancel response bodies **before** disposal. There is no process-global runtime.
-- `server.ts`: the local/`start` listener entrypoint mapping `BEACON_MODE` onto the pipeline compositions and launching the Node listener with `Layer.launch`.
-- `index.ts`: the Vercel Functions hosting entrypoint — a Web Standard `fetch` export (request logging enabled) over `makeWebHandler`, with `BEACON_MODE` resolved through `Layer.unwrap` on the first request. The application layer builds lazily per function instance and stays alive across warm requests, preserving instance-local refresh coordination; a failed build is cached and every request rejects (fail closed).
-- `test/helpers/fixtures.ts`: the normalized-outcomes fixture seam used by wire/auth/concurrency tests; it is not the dev default, which exercises the real pipeline. `test/helpers/application.ts` owns convenient synthetic snapshot, Web, and Node test setup. Shared `fixtures/*.json` remain the API/device wire contract fixtures.
+- `web.ts`: `applicationLayer({ outcomes, auth, weather })` requires explicit dependencies, with no synthetic defaults; the Cloudflare Worker serves it. `makeWebHandler(dependencies)` is the test constructor returning a Web `handler` and explicit async `dispose`, with request logging disabled. Finish requests and consume or cancel response bodies **before** disposal. There is no process-global runtime.
+- `test/helpers/fixtures.ts`: the normalized-outcomes fixture seam used by wire/auth/concurrency tests; it is not the dev default, which exercises the real pipeline. `test/helpers/application.ts` owns convenient synthetic snapshot and Web test setup. Shared `fixtures/*.json` remain the API/device wire contract fixtures.
 
 Service leaves self-export canonical namespaces; import `SnapshotApplication` from `./src/snapshot.ts`, `NormalizedOutcomes` from `./src/normalized-outcomes.ts`, `Pipeline` from `./src/pipeline.ts`, and `DeviceAuth` from `./src/auth.ts`. Obtain application operations with `yield* SnapshotApplication.Service`; provide the single `SnapshotApplication.layer` with explicit `NormalizedOutcomes.Service` and `Weather.Service` implementations.
 
+## Deploying (Cloudflare Workers)
+
+The API deploys as one Cloudflare Worker managed by [Alchemy](https://alchemy.run). Root [`alchemy.run.ts`](../../alchemy.run.ts) declares the `beacon` stack; [`infra/worker.ts`](../../infra/worker.ts) is the Worker. Alchemy imports stay in those two files; application code stays independent of Alchemy.
+
+The Worker's construction phase resolves `BEACON_MODE` and builds `applicationLayer` with `HttpRouter.toHttpEffect`. Construction runs at deploy time and again when an isolate boots. Every `Config` value read during construction — `BEACON_MODE`, `DEVICE_KEY` and, in live mode, `MBTA_API_KEY`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE` and `NWS_USER_AGENT` — is read from the deployer's env file and bound to the Worker as a Cloudflare `secret_text`. Missing or invalid values fail the deploy closed; nothing is bound for unset optional values. The application layer lives for the isolate, so refresh coordination, caches and the device allowance are per isolate. Parallel isolates and cold starts may duplicate upstream acquisition, and each isolate has its own allowance.
+
+One-time setup: connect Alchemy to Cloudflare with `bunx alchemy profile edit --add Cloudflare` (OAuth or API token, saved to `~/.alchemy/profiles.json`). Deployed state lives in the account's Alchemy state store on Cloudflare; `alchemy dev` keeps local state in the ignored `.alchemy/` directory.
+
+| Command (repository root) | Effect                                                                                              |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `bun run deploy:plan`     | Shows the production plan using `.env.prod`                                                         |
+| `bun run deploy`          | Deploys stage `prod` using `.env.prod`; prints `https://beacon-api.<account-subdomain>.workers.dev` |
+
+Deployed stages other than `prod` are rejected. Create the ignored root `.env.prod` with restrictive permissions, holding the production `DEVICE_KEY`, `BEACON_MODE=live` and the live settings above. Keep it separate from the nonproduction `packages/api/.env`.
+
 ## Testing
 
-Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and composed pipeline layers for deterministic Effect-native tests; supply configuration via `ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: syntheticKey }))`. Do not forward a test clock into a separate Web runtime. `test/acceptance.test.ts` exercises cross-feature behavior through the authenticated boundary over the fixture transport; `test/node.test.ts` covers the real Node listener lifecycle on an ephemeral loopback port. All suites run offline with synthetic credentials and TestClock time; no automated test contacts MBTA.
+Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and composed pipeline layers for deterministic Effect-native tests; supply configuration via `ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: syntheticKey }))`. Do not forward a test clock into a separate Web runtime. `test/acceptance.test.ts` exercises cross-feature behavior through the authenticated boundary over the fixture transport; `test/composition.test.ts` covers mode defaults and fail-closed `DEVICE_KEY`/`MBTA_API_KEY` configuration. All suites run offline with synthetic credentials and TestClock time; no automated test contacts MBTA.
 
 `test/helpers/normalized-outcomes.ts` exposes `NormalizedOutcomesFixture.testLayer(outcomes, advance?)` and `NormalizedOutcomesFixture.TestService` for preparation-count inspection on wire-contract tests.
 
 ## Device key
 
-`DEVICE_KEY` is required through `Config.redacted`: exactly **64 hexadecimal characters**, encoding 32 bytes / 256 bits. Upper- and lowercase hex encode the same key. Representation validation cannot establish randomness or entropy; provision a key generated from a cryptographically secure random source. Never use example or test keys on a device.
+`DEVICE_KEY` is required through `Config.Redacted`: exactly **64 hexadecimal characters**, encoding 32 bytes / 256 bits. Upper- and lowercase hex encode the same key. Representation validation cannot establish randomness or entropy; provision a key generated from a cryptographically secure random source. Never use example or test keys on a device.
 
 The only accepted credential location is `Authorization: Bearer <key>`. WebCrypto HMAC-SHA-256 `verify` performs the fixed-size MAC comparison; application code never compares secret strings. Configuration and authentication errors contain no secret or underlying error detail. Missing or invalid configuration fails layer acquisition closed. Only one key is accepted; replacement is downtime-tolerant, without overlap machinery.
 
@@ -121,6 +127,6 @@ Snapshot responses and endpoint authentication/application errors carry `Cache-C
 
 ## Deferred
 
-Production hosting acceptance (the `src/index.ts` fetch-export entrypoint targets Vercel's Node.js runtime; limits such as multiple instances' independent allowances and cold starts are unvalidated), production HTTPS, DNS/certificates, secrets management, rollback/rotation, Matrix Portal S3 firmware and hardware validation, live identity/DST/capacity proof, and new transit policy remain explicitly out of scope. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system, and enabling that requires an evidence-backed, owner-approved follow-up — never silent inference.
+Production hosting acceptance (the Cloudflare Worker in `infra/worker.ts`; limits such as multiple isolates' independent allowances, cold starts and Workers CPU time are unvalidated), production HTTPS, DNS/certificates, secrets management, rollback/rotation, Matrix Portal S3 firmware and hardware validation, live identity/DST/capacity proof, and new transit policy remain explicitly out of scope. Ordinary live V3 predictions still carry no proven service day; the endpoint is not yet a fully validated live prediction system, and enabling that requires an evidence-backed, owner-approved follow-up — never silent inference.
 
 From the repository root: `bun run typecheck`, `bun run lint`, `bun run fmt:check`, `bun run test` (not `bun test`).

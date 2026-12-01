@@ -6,7 +6,7 @@ import {
   HttpApiGroup,
   HttpApiSchema,
   OpenApi,
-} from "effect/unstable/httpapi";
+} from "effect/http-api";
 import { DeviceAuth } from "./auth.ts";
 import { RequestAllowance } from "./protection.ts";
 import { Snapshot, SnapshotUnavailable } from "./schema.ts";

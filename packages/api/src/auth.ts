@@ -1,6 +1,6 @@
 import { Config, Effect, Layer, Redacted, Schema } from "effect";
-import { HttpEffect, HttpServerResponse } from "effect/unstable/http";
-import { HttpApiMiddleware, HttpApiSecurity, OpenApi } from "effect/unstable/httpapi";
+import { HttpEffect, HttpServerResponse } from "effect/http";
+import { HttpApiMiddleware, HttpApiSecurity, OpenApi } from "effect/http-api";
 
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
@@ -43,7 +43,7 @@ const challenge = new TextEncoder().encode("beacon/device-auth/v1");
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const secret = yield* Config.redacted("DEVICE_KEY").pipe(
+    const secret = yield* Config.Redacted("DEVICE_KEY").pipe(
       Effect.mapError(() => new DeviceKeyConfigurationError()),
     );
 

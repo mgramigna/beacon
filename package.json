@@ -6,19 +6,18 @@
       "packages/*"
     ],
     "catalog": {
-      "@effect/platform-bun": "4.0.0-rc.112",
-      "@effect/platform-node": "4.0.0-rc.112",
+      "@effect/platform-bun": "4.1.7",
       "@effect/tsgo": "0.24.2",
-      "@effect/vitest": "4.0.0-rc.112",
+      "@effect/vitest": "4.1.7",
       "@types/node": "24.13.2",
-      "effect": "4.0.0-rc.112",
+      "effect": "4.1.7",
       "typescript": "7.0.2",
       "vitest": "4.1.0"
     }
   },
   "type": "module",
   "scripts": {
-    "dev": "bun run --filter='*' --parallel --if-present dev",
+    "dev": "bun --no-env-file alchemy dev --stage local --env-file packages/api/.env",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
@@ -26,13 +25,17 @@
     "lint-staged": "lint-staged",
     "prepare": "husky && effect-tsgo patch",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "deploy": "bun --no-env-file alchemy deploy --stage prod --env-file .env.prod",
+    "deploy:plan": "bun --no-env-file alchemy plan --stage prod --env-file .env.prod"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@effect/platform-bun": "catalog:",
     "@effect/tsgo": "catalog:",
     "@oxlint/plugins": "1.62.0",
     "@types/node": "catalog:",
+    "alchemy": "2.0.0-beta.87",
     "effect": "catalog:",
     "husky": "9.1.7",
     "lint-staged": "16.4.0",

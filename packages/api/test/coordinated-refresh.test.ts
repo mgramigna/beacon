@@ -2,7 +2,7 @@ import type { JsonObject, JsonWire } from "./helpers/json-wire.ts";
 import { expect, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { ConfigProvider } from "effect";
 import { IdentityEvidence, type Resolution } from "../src/identity-evidence.ts";
 import { MbtaSource, ServiceDay } from "../src/mbta-source.ts";
