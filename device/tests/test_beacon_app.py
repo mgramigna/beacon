@@ -55,6 +55,23 @@ def snapshot(reference=1736956800, count=3):
                              expiresAt=periods[-1]['endAt'], periods=periods))
 
 
+def with_current_hour(value):
+    """Rebase the forecast to start at the hour containing referenceAt, as the
+    API does; the default fixture starts at the following hour."""
+    reference = value['clock']['referenceAt']
+    start = reference - reference % 3600
+    for index, period in enumerate(value['weather']['periods']):
+        period.update(startAt=start + index * 3600, endAt=start + (index + 1) * 3600)
+    value['weather']['expiresAt'] = min(value['weather']['expiresAt'],
+                                        value['weather']['periods'][-1]['endAt'])
+    return value
+
+
+def label(frame):
+    """Screen identity: header rows left of the wall clock, which ticks."""
+    return bytes(frame[y * WIDTH + x] for y in range(8) for x in range(44))
+
+
 def fixture(name):
     return json.loads((FIXTURE_DIR / name).read_text())
 
@@ -158,14 +175,14 @@ class ProductionTest(unittest.TestCase):
         green, _ = controller.step(accepted_at, response(snapshot()))
         self.assertEqual(hashlib.sha256(green).hexdigest(), GOLDENS[2])
 
-        before_cycle, _ = controller.step((accepted_at + 7999) % (1 << 29))
+        before_cycle, _ = controller.step((accepted_at + 7699) % (1 << 29))
         bus, _ = controller.step((accepted_at + 8000) % (1 << 29))
         weather, _ = controller.step((accepted_at + 16000) % (1 << 29))
         green_again, _ = controller.step((accepted_at + 28000) % (1 << 29))
-        self.assertEqual(before_cycle[:8 * WIDTH], green[:8 * WIDTH])
-        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
-        self.assertNotEqual(weather[:8 * WIDTH], bus[:8 * WIDTH])
-        self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(label(before_cycle), label(green))
+        self.assertNotEqual(label(bus), label(green))
+        self.assertNotEqual(label(weather), label(bus))
+        self.assertEqual(label(green_again), label(green))
 
     def test_countdown_row_removal_and_immediate_refresh(self):
         countdown = Controller()
@@ -180,7 +197,7 @@ class ProductionTest(unittest.TestCase):
         empty_rows, action = controller.step(8000)
         self.assertEqual(action, 'fetch')
         self.assertNotEqual(empty_rows, final_minute)
-        self.assertEqual(empty_rows[:8 * WIDTH], final_minute[:8 * WIDTH])
+        self.assertEqual(label(empty_rows), label(final_minute))
 
     def test_failures_age_retained_content_to_old_data_and_offline_then_recover(self):
         value = snapshot(count=1)
@@ -246,10 +263,10 @@ class ProductionTest(unittest.TestCase):
         green, _ = controller.step(0, response(snapshot()))
         green_at_poll, action = controller.step(30000)
         self.assertEqual(action, 'fetch')
-        self.assertEqual(green_at_poll[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(label(green_at_poll), label(green))
         refreshed, _ = controller.step(31000, response(snapshot(reference=1736956831)))
         self.assertTrue(controller.accepted)
-        self.assertEqual(refreshed[:8 * WIDTH], green_at_poll[:8 * WIDTH])
+        self.assertEqual(label(refreshed), label(green_at_poll))
 
     def test_clock_anomalies_do_not_replace_or_reanchor(self):
         for reference in (1736956799, 1736956875):
@@ -277,7 +294,7 @@ class ProductionTest(unittest.TestCase):
         equivalent = Controller()
         expected, _ = equivalent.step((7 * day) % (1 << 29), response(value))
         # Seven days is an exact number of 28-second display rotations.
-        self.assertEqual(frame[:8 * WIDTH], expected[:8 * WIDTH])
+        self.assertEqual(label(frame), label(expected))
 
     def test_mixed_empty_and_unavailable_outcomes_are_service_local(self):
         value = snapshot()
@@ -371,12 +388,12 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            '35206a5659baf9c2c4e249b57d04e12d53cfb35df4cca02552e81a96f9b7108e',
-            '6f946454cfa0b8d55fafe248bce8f10330a0cfb65a98fa4263e488738af3c87d',
-            'ed8643819a8a12716b6478f8e5212892465af94c64f93f6359c8a7a3cdf80dce',
-            'bdbdb27ea0ac6829c3f27390c5dae974b8c91c1f66acdf3421fe45d0202240a0',
-            'a41cd704af34ce879e23170c8a3d07fff350f0ef5c63591353e1edb75ca06adb',
-            '3f3e461d92640adaea9d95f8a4d55f187a707e5714484067d42e400633652c7b',
+            'd679f90d55ec0ad82067b1ea20e471a7976854648998665f7dc8a5168af69843',
+            'db44fe6e2147d95c87b163a9b2a0bf5b80c9a273453fb7bb406188158e16c931',
+            'dbd3b090b0664d29f703da84278912c0dca2c051c70f9bd716d6d66442364850',
+            '011855c1b39fa3d2b4f0b395e18fe425908fc7e8d8444504ed4b9b065e1760f7',
+            '06b4c277fb311acffd6c328aba47ed59cfc0df327bd987170ffaee2d3d5e947a',
+            '31b75c3e73b93b61a82622f688a907c1241ed1d5d052b889d463a57d1e7c6d97',
         )
         actual = []
         for name in names:
@@ -390,7 +407,7 @@ class ProductionTest(unittest.TestCase):
 
     def test_retained_weather_becomes_stale_at_exact_one_hour_boundary(self):
         reference = 1736956800
-        before = snapshot(reference=reference)
+        before = with_current_hour(snapshot(reference=reference))
         before['weather']['checkedAt'] = reference - 3580
         before['weather']['sourceUpdatedAt'] = before['weather']['checkedAt']
         boundary = copy.deepcopy(before)
@@ -417,7 +434,7 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(eligible, still_eligible)
         self.assertNotIn(1, eligible)
         exhausted, _ = controller.step(3628000)
-        self.assertIn(1, exhausted[14 * WIDTH:19 * WIDTH])
+        self.assertIn(1, exhausted[17 * WIDTH:22 * WIDTH])
 
     def test_weather_selection_advances_without_repeating_or_padding(self):
         value = fixture('snapshot-weather-partial.json')
@@ -442,34 +459,35 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(after_refresh, weather)
 
     def test_weather_expires_to_no_weather_without_aging_transit(self):
-        value = snapshot()
+        value = with_current_hour(snapshot())
         value['weather']['expiresAt'] = value['clock']['referenceAt'] + 20
         controller = Controller()
         transit, _ = controller.step(0, response(value))
-        no_weather, _ = controller.step(16000)
-        self.assertNotEqual(no_weather, transit)
+        weather, _ = controller.step(16000)
+        self.assertNotIn(1, weather)
         expired, _ = controller.step(44000)
-        self.assertNotEqual(expired, no_weather)
+        self.assertIn(1, expired[17 * WIDTH:22 * WIDTH])
         # The next Green-B screen still has its original transit header.
         green, _ = controller.step(56000)
-        self.assertEqual(green[:8 * WIDTH], transit[:8 * WIDTH])
+        self.assertEqual(label(green), label(transit))
 
     def test_exact_screen_boundaries_and_large_step_cycle_catch_up(self):
         value = snapshot()
         controller = Controller()
         green, _ = controller.step(0, response(value))
-        before_bus, _ = controller.step(7999)
+        # Each screen's final TRANSITION_MS is the slide into the next one.
+        before_bus, _ = controller.step(7699)
         bus, _ = controller.step(8000)
-        before_weather, _ = controller.step(15999)
+        before_weather, _ = controller.step(15699)
         weather, _ = controller.step(16000)
-        still_weather, _ = controller.step(23999)
-        before_green, _ = controller.step(27999)
+        still_weather, _ = controller.step(27400)
+        before_green, _ = controller.step(27699)
         green_again, _ = controller.step(28000)
-        self.assertEqual(before_bus[:8 * WIDTH], green[:8 * WIDTH])
-        self.assertEqual(before_weather[:8 * WIDTH], bus[:8 * WIDTH])
+        self.assertEqual(label(before_bus), label(green))
+        self.assertEqual(label(before_weather), label(bus))
         self.assertEqual(still_weather, weather)
-        self.assertEqual(before_green[:7 * WIDTH], weather[:7 * WIDTH])
-        self.assertEqual(green_again[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertEqual(label(before_green), label(weather))
+        self.assertEqual(label(green_again), label(green))
 
         # A synchronous request can block across several whole cycles. The
         # first frame after return reflects the resulting cycle position.
@@ -495,9 +513,10 @@ class ProductionTest(unittest.TestCase):
             frames.append(frame)
         self.assertEqual(len({bytes(frame) for frame in frames[:4]}), 4)
         self.assertNotIn(1, frames[4])
-        self.assertEqual(frames[5], frames[6])
+        # The header clock advances hourly; the forecast body does not.
+        self.assertEqual(frames[5][7 * WIDTH:], frames[6][7 * WIDTH:])
         self.assertNotEqual(frames[6], frames[7])
-        self.assertIn(1, frames[7][14 * WIDTH:19 * WIDTH])
+        self.assertIn(1, frames[7][17 * WIDTH:22 * WIDTH])
 
     def test_blocking_request_catches_up_minute_date_and_weather_period(self):
         # 2025-01-01 04:59:40 UTC is Dec 31, 11:59 PM Eastern. A failed
@@ -522,7 +541,7 @@ class ProductionTest(unittest.TestCase):
         expected, _ = comparison.step(64000)
         self.assertEqual(caught_up, expected)
         self.assertEqual(hashlib.sha256(caught_up).hexdigest(),
-                         'c2602ad20ddad09a5a646283c0175b0575ca2ac4e467dba2f0ff5104c2b1deea')
+                         'b3d7e386b0cef971b8563f95b4ab316780b9b640c724765b9edb322cf760b9ac')
         self.assertEqual(blocked.next_fetch_in_ms, 30000)
 
     def test_cold_boot_and_failed_recovery_never_fabricate_time(self):
@@ -559,12 +578,12 @@ class ProductionTest(unittest.TestCase):
         weather_failed['weather'].pop('sourceUpdatedAt')
         accepted, _ = controller.step(7000, response(weather_failed))
         self.assertTrue(controller.accepted)
-        self.assertEqual(accepted[:8 * WIDTH], original[:8 * WIDTH])
+        self.assertEqual(label(accepted), label(original))
 
         # The original transit validUntil still controls aging even though a
         # newer snapshot successfully supplied a weather-only failure state.
         no_weather, _ = controller.step(16000)
-        self.assertIn(1, no_weather[14 * WIDTH:19 * WIDTH])
+        self.assertIn(1, no_weather[17 * WIDTH:22 * WIDTH])
         old, _ = controller.step(28000)
         self.assertIn(5, old[24 * WIDTH:32 * WIDTH])
 
@@ -585,7 +604,7 @@ class ProductionTest(unittest.TestCase):
         self.assertNotIn(5, green[24 * WIDTH:32 * WIDTH])
 
         expired_weather, _ = controller.step(3656000)
-        self.assertIn(1, expired_weather[14 * WIDTH:19 * WIDTH])
+        self.assertIn(1, expired_weather[17 * WIDTH:22 * WIDTH])
         still_transit, _ = controller.step(3664000)
         self.assertNotIn(5, still_transit[24 * WIDTH:32 * WIDTH])
 
@@ -598,28 +617,70 @@ class ProductionTest(unittest.TestCase):
         bus, _ = controller.step(8000)
         self.assertTrue(controller.accepted)
         self.assertEqual(hashlib.sha256(green).hexdigest(), GOLDENS[2])
-        self.assertNotEqual(bus[:8 * WIDTH], green[:8 * WIDTH])
+        self.assertNotEqual(label(bus), label(green))
 
     def test_row_geometry(self):
         frame, _ = Controller().step(0, response(snapshot()))
-        for row, color in enumerate((4, 4, 5)):
-            y = 8 + row * 8
+        # Hero band (7-row bar, white 5x7 text), then two dim 3x5 rows.
+        for y, height, color, text_color in ((8, 7, 4, 3), (18, 5, 4, 7), (26, 5, 5, 7)):
+            band = range(y * WIDTH, min(y + 8, HEIGHT) * WIDTH)
             expected_bar = {dy * WIDTH + x
-                            for dy in range(y, y + 5) for x in (0, 1)}
-            actual_bar = {i for i in range(y * WIDTH, (y + 8) * WIDTH)
-                          if frame[i] == color}
-            self.assertEqual(actual_bar, expected_bar)
-            for dy in range(y, y + 5):
+                            for dy in range(y, y + height) for x in (0, 1)}
+            self.assertEqual({i for i in band if frame[i] == color}, expected_bar)
+            self.assertIn(text_color, {frame[i] for i in band})
+            for dy in range(y, y + height):
                 self.assertEqual(frame[dy * WIDTH + 2], 0)
                 self.assertEqual(frame[dy * WIDTH + 26:dy * WIDTH + 40],
                                  bytes(14))
-            self.assertTrue(any(frame[dy * WIDTH + 3]
-                                for dy in range(y, y + 5)))
-            self.assertTrue(any(frame[dy * WIDTH + 40]
-                                for dy in range(y, y + 5)))
-            self.assertEqual(frame[(y + 5) * WIDTH:(y + 8) * WIDTH],
-                             bytes(3 * WIDTH))
+            self.assertTrue(any(frame[dy * WIDTH + x]
+                                for dy in range(y, y + height) for x in range(3, 10)))
+            # Absolute times are right-aligned to the panel edge.
+            self.assertTrue(any(frame[dy * WIDTH + 63]
+                                for dy in range(y, y + height)))
+            self.assertEqual(frame[(y + height) * WIDTH:min(y + 8, HEIGHT) * WIDTH],
+                             bytes((min(y + 8, HEIGHT) - y - height) * WIDTH))
+        self.assertNotIn(3, frame[18 * WIDTH:])
         self.assertEqual(len(frame), WIDTH * HEIGHT)
+
+    def test_screen_change_slides_next_screen_up_with_ease_out(self):
+        value = snapshot()
+        for key in ('green_b_inbound', '65_inbound'):
+            for departure in value['services'][key]['departures']:
+                departure['departureAt'] += 600  # keep countdowns steady
+        controller = Controller()
+        controller.step(0, response(value))
+        # All samples share the colon-off half second and the same minute.
+        green, _ = controller.step(7600)
+        steps = [controller.step(instant)[0] for instant in (7700, 7800, 7900)]
+        bus, _ = controller.step(8600)
+        self.assertNotEqual(label(green), label(bus))
+        for frame, offset in zip(steps, (12, 22, 28)):
+            split = offset * WIDTH
+            self.assertEqual(frame[:-split], green[split:])
+            self.assertEqual(frame[-split:], bus[:split])
+
+    def test_header_colon_and_due_departure_blink_on_anchored_half_seconds(self):
+        value = snapshot()
+        for departure in value['services']['green_b_inbound']['departures']:
+            departure['departureAt'] += 630  # clear of any minute boundary
+        controller = Controller()
+        on, _ = controller.step(0, response(value))
+        self.assertEqual(controller.step(499)[0], on)
+        off, _ = controller.step(500)
+        # 11:00 is right-aligned; only its colon (x=54, rows 2 and 4) blinks.
+        self.assertEqual({i for i in range(WIDTH * HEIGHT) if on[i] != off[i]},
+                         {2 * WIDTH + 54, 4 * WIDTH + 54})
+        self.assertEqual(controller.step(1000)[0], on)
+
+        due = Controller()
+        bright, _ = due.step(0, response(snapshot()))
+        due.step(1000)  # the first departure is now under a minute away
+        now_on, _ = due.step(1400)
+        now_off, _ = due.step(1500)
+        hero = [y * WIDTH + x for y in range(8, 15) for x in range(3, 20)]
+        self.assertEqual({now_on[i] for i in hero} - {0}, {3})
+        self.assertEqual({now_off[i] for i in hero} - {0}, {7})
+        self.assertNotEqual(bright[8 * WIDTH:15 * WIDTH], now_on[8 * WIDTH:15 * WIDTH])
 
     def test_golden_frames(self):
         cases = []
@@ -801,22 +862,34 @@ class ProductionTest(unittest.TestCase):
         self.assertTrue(controller.accepted)
 
 
-OLD_DATA_GOLDEN = 'a33df362859e040cf20e7adaf78c8002eae97b6f367b023099af1ee2f8811ff3'
-RETAINED_OLD_DATA_GOLDEN = '7e2a9958aedce5f58ba4e64dd08a020c9767dd264d811e140835c87d7fc0e670'
+OLD_DATA_GOLDEN = 'a3150ec03142b17a360b4715ab136425e60407a39dde3d43c34a377d26ebd4be'
+RETAINED_OLD_DATA_GOLDEN = '068220f322c9dfc2bb8ee1f2f92fa656f4c973f55445dea7c3672ab7562905bd'
 OFFLINE_GOLDEN = '471e0424d3738c38a4be2a59f788912a262b324ce4d0906765aad62316e7d714'
 CONFIGURATION_GOLDEN = '97a65fe7eac97b70a8a0eb95858d7f5bcf9b1b8ca538ff6c039738c213165cac'
 
 BUS_GOLDENS = [
-    'df97e00d494eb21f2d52d4dfbf29de7c2993da328a2b96842106c6b0841be5f4',
-    '5638904c0e80fa6db0df4763d053b69571be2bdeb76f3602f9269c586eff2863',
-    '548b53c5c57285b2f901b4a91e76478208dac9a7d4b569ebe8d0dea05d7eda82',
-    'cd5888d57fb6a5c1add0d923f5eea21b2d0be7fc60e9f0aeece417d03b9ff076',
-    'aaa9dec37653a81cfc32884137a01360870694c8f17d2b5ab0621ab5d5b498a0',
-    'cd5888d57fb6a5c1add0d923f5eea21b2d0be7fc60e9f0aeece417d03b9ff076',
-    '6092d1ded2b98f5b0046ac668735ea6484e5edf486f800ac72fa09120848053e',
+    '758e483c648e15440c03c18c519ccd7674c93e9fccd97eec7afd0a24c77cc1fd',
+    '1ad8f0b15a54ff58958dcba730f98b552bd4e575cfdef041a8e5dafed26f9f41',
+    'f779620f5366750579c33b86dcd0d3037928d5505f602ac032b81b9666a368e6',
+    '751e8475b5ad64d2ab1fc8e0b60673e698ce4a0ab3410d6c615879ca59d58066',
+    '297eceb92cd345e89ee70ffcf15e17c5827de60b606f950bc7a155f3393d1ac4',
+    '751e8475b5ad64d2ab1fc8e0b60673e698ce4a0ab3410d6c615879ca59d58066',
+    '18605aee130ba28ebc404ad29c76becb756dd78d1831160711ca2016ba9b7dba',
 ]
 
-GOLDENS = ['00b22429bce2c0939b88da884470369c84fcd477893d3e31874912318b8c2cb1', '57d0cb526f2a720ce08879c9353bbf75a11eb8a57b2abfdd935847f930a0388a', 'be4c6cfd10ab9356c6a57fba058ee326593ffb5cb2922817eb4ede49e17583a6', 'c85338f0706d68d2ae22b096d85c1c01a9043558b3f4f1d23197d2df81960733', '46307ad214ecde2835d946375d8b27a2dd10ddb519e3d11e1fe8733ba30f6618', '598c2e50bca28deefaab980c0742a87fdefe5d5dc301fba9c80fb83c9927aff7', 'ca1fd53db49332f179d7d9f4ccccf7326ffc0e46f628ef8b0cb423edbdc6094b', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', '1a871d56abedf91c0963bfb05e943a1e61ca057e91b47e80821c380f28d9d401', '71d5dc1c49c3d94c99387b12f78cb06402a943e93af8fc6e813ab19932b2b00f', 'b3ec4068ed5992b75cc40078cf8673a6fc37b52a5dc7121f524b741c150615a4']
+GOLDENS = [
+    'd92dd74d2cb1a6a46399f427f23bbcc2b3eabec0b60d0500d8a9c56db72322ba',
+    '5acb304c660b90b442b972d086881ae998ee9102a3ed23a1e0cf102c4faaaca6',
+    '31bbc3fbd69f86eb29c11bae91348708d6741651d529e06a4cd259b79aba1d3b',
+    '55a413c089b271e348478455d8d2ac93958fe89b7a1004f37a34dcb6625b4835',
+    'fb39537b02facb1d2fc28a8f5ebdbede60b857807892085f155e18c7d59abd2f',
+    '2a0bad741dcda726c585b5b17c1973b7a5a9d239acd9cb6d679f7dc5ef141dde',
+    'e40e336106fcc32ea6ea3829b191bb86169337807b1a9c8c89642dbe161f77aa',
+    'd97d0aa05adc99c8d0561a8bb248a1bd0843b11ebc989ec7b429ab78054a38ce',
+    '9b41b941c88faf7ef3b631d8371f2c764cdaa7bf1f017cab79833a95d789a522',
+    'd97d0aa05adc99c8d0561a8bb248a1bd0843b11ebc989ec7b429ab78054a38ce',
+    '261b72f342f64a56e5886522faa7b07e65d5c925920c2f60f5e1c30d7a157d9f',
+]
 
 
 if __name__ == "__main__":

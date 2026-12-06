@@ -8,13 +8,26 @@ STARTING_COLOR = 1
 # Five-by-seven glyphs, one bit per pixel. Production states share this tiny
 # renderer so host tests can verify the exact pixels shown by the device.
 GLYPHS = {
+    "0": (14, 17, 19, 21, 25, 17, 14),
+    "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (31, 2, 4, 2, 1, 17, 14),
+    "4": (2, 6, 10, 18, 31, 2, 2),
+    "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14),
+    "7": (31, 1, 2, 4, 8, 8, 8),
+    "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 12),
+    "-": (0, 0, 0, 31, 0, 0, 0),
     "A": (14, 17, 17, 31, 17, 17, 17),
     "G": (14, 17, 16, 23, 17, 17, 15),
     "I": (31, 4, 4, 4, 4, 4, 31),
     "N": (17, 25, 21, 19, 17, 17, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14),
     "R": (30, 17, 17, 30, 20, 18, 17),
     "S": (15, 16, 16, 14, 1, 1, 30),
     "T": (31, 4, 4, 4, 4, 4, 4),
+    "W": (17, 17, 17, 21, 21, 21, 10),
 }
 
 
@@ -239,6 +252,17 @@ def _local_time(seconds):
     return '%d:%02d%s' % (hour % 12 or 12, local // 60 % 60, 'A' if hour < 12 else 'P')
 
 
+def _clock(seconds, colon):
+    # Wall-clock header: no A/P suffix, colon blinks to show the board is live.
+    local = _local_seconds(seconds)
+    hour = (local // 3600) % 24
+    return '%d%s%02d' % (hour % 12 or 12, ':' if colon else ' ', local // 60 % 60)
+
+
+# Unix day 0 (1970-01-01) was a Thursday.
+WEEKDAYS = ('THU', 'FRI', 'SAT', 'SUN', 'MON', 'TUE', 'WED')
+
+
 def _local_date(seconds):
     day = _local_seconds(seconds) // 86400
     year = 1970 + day * 400 // 146097
@@ -250,7 +274,7 @@ def _local_date(seconds):
     while month < 12 and _days(year, month + 1, 1) <= day:
         month += 1
     date = day - _days(year, month, 1) + 1
-    weekday = ('THU', 'FRI', 'SAT', 'SUN', 'MON', 'TUE', 'WED')[day % 7]
+    weekday = WEEKDAYS[day % 7]
     name = ('JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
             'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC')[month - 1]
     return '%s %s %d' % (weekday, name, date)
@@ -261,6 +285,10 @@ DISPLAY_SERVICES = (
     ('65_inbound', 'BUS 65', BUS_YELLOW),
 )
 DISPLAY_SCREEN_DURATIONS_MS = (8000, 8000, 12000)
+# The last TRANSITION_MS of each screen slides the next screen up, easing out.
+TRANSITION_MS = 300
+TRANSITION_OFFSETS = (12, 22, 28)
+BLINK_ON_MS = 500
 POLL_MS = 30000
 TRANSIENT_BACKOFF_MS = (30000, 60000, 120000, 240000, 300000)
 MAX_JITTER_MS = 3000
@@ -306,124 +334,128 @@ def _centered_small(pixels, text, left, width, y, color):
     _small(pixels, text, left + (width - text_width) // 2, y, color)
 
 
-WEATHER_ICONS = {
-    'sun': (0b01010, 0b00100, 0b01110, 0b00100, 0b01010),
-    'moon': (0b01110, 0b11000, 0b11000, 0b11000, 0b01110),
-    'cloud': (0b00000, 0b01110, 0b11111, 0b11111, 0b00000),
-    'rain': (0b01110, 0b11111, 0b00000, 0b01010, 0b01010),
-}
+def _right_small(pixels, text, right, y, color):
+    _small(pixels, text, right - len(text) * 4 + 2, y, color)
 
 
-def _weather_icon(pixels, icon, x, y, color):
-    for row, bits in enumerate(icon):
-        for column in range(5):
-            if bits & (1 << (4 - column)):
-                pixels[(y + row) * WIDTH + x + column] = color
+def _bar(pixels, y, height, color):
+    for bar_y in range(y, y + height):
+        pixels[bar_y * WIDTH:bar_y * WIDTH + 2] = bytes([color]) * 2
 
 
-def _heat_color(temperature):
-    if temperature >= 85:
-        return HOT
-    if temperature >= 75:
-        return AMBER
-    if temperature >= 50:
-        return WHITE
-    return COOL
+def _header(pixels, label, color, now, blink_on):
+    """Every screen: identity at left, dim wall clock at right."""
+    _small(pixels, label, 1, 1, color)
+    _right_small(pixels, _clock(now, blink_on), 63, 1, DIM)
 
 
-def _icon_for(precipitation, hour):
-    if precipitation is None:
-        return WEATHER_ICONS['cloud'], TEXT_GRAY
-    if precipitation >= 40:
-        return WEATHER_ICONS['rain'], RAIN
-    if precipitation <= 20:
-        name = 'moon' if hour >= 19 or hour < 6 else 'sun'
-        return WEATHER_ICONS[name], SUN
-    return WEATHER_ICONS['cloud'], WHITE
+def _slide(outgoing, incoming, offset):
+    """Scroll the outgoing frame up by offset rows, revealing incoming below."""
+    split = offset * WIDTH
+    return outgoing[split:] + incoming[:split]
 
 
-# Local windows: label, start hour, end hour, representative temperature hour.
-WEATHER_WINDOWS = (('AM', 7, 10, 8), ('MID', 10, 14, 12),
-                   ('PM', 14, 19, 16), ('EVE', 19, 23, 20))
+# Precipitation chance at or above this is worth reporting at all.
+PRECIPITATION_THRESHOLD = 30
+PRECIPITATION_HORIZON_SECONDS = 18 * 3600
+RANGE_HORIZON_SECONDS = 24 * 3600
 
 
-def _weather_windows(periods, now):
-    local_now = _local_seconds(now)
-    day = local_now // 86400
-    hour = local_now % 86400 // 3600
-    if hour < 10:
-        slots = ((day, 0), (day, 1), (day, 2))
-    elif hour < 14:
-        slots = ((day, 1), (day, 2), (day, 3))
-    elif hour < 19:
-        slots = ((day, 2), (day, 3), (day + 1, 0))
-    else:
-        slots = ((day + 1, 0), (day + 1, 1), (day + 1, 2))
-    columns = []
-    for slot_day, index in slots:
-        label, start, end, target = WEATHER_WINDOWS[index]
-        candidates = []
-        for period in periods:
-            local = _local_seconds(period['startAt'])
-            if (period['endAt'] > now and local // 86400 == slot_day
-                    and start <= local % 86400 // 3600 < end):
-                candidates.append((local % 86400 // 3600, period))
-        temperature = None
-        if candidates:
-            # Use the target hour, or the next remaining hour once it has passed.
-            # CircuitPython's next() takes a single argument; find the target
-            # hour (or the next remaining one) with an explicit loop.
-            representative = None
-            for candidate_hour, candidate in candidates:
-                if candidate_hour >= target:
-                    representative = candidate
-                    break
-            if representative is not None:
-                temperature = representative['temperature']
-        expected_start = max(start, hour) if slot_day == day else start
-        complete = (len(candidates) == end - expected_start
-                    and all(p['precipitation'] is not None for _, p in candidates))
-        # A missing hour could contain the peak; don't present a partial maximum
-        # as the window's rain chance.
-        precipitation = max(p['precipitation'] for _, p in candidates) if complete else None
-        columns.append((label, target, temperature, precipitation))
-    return columns
+def _hour_label(seconds):
+    hour = _local_seconds(seconds) % 86400 // 3600
+    return '%d%s' % (hour % 12 or 12, 'A' if hour < 12 else 'P')
 
 
-def _weather_frame(snapshot, now):
+def _known_hours(periods, now, horizon):
+    """Return the contiguous periods from the current hour through the horizon,
+    or None when any hour in it is missing: a gap could hide the answer."""
+    expected = now - now % 3600
+    end = expected + horizon
+    hours = []
+    for period in periods:
+        if period['endAt'] <= now:
+            continue
+        if period['startAt'] >= end:
+            break
+        if period['startAt'] != expected:
+            return None
+        hours.append(period)
+        expected = period['endAt']
+    return hours if expected >= end else None
+
+
+def _temperature_range(periods, now):
+    hours = _known_hours(periods, now, RANGE_HORIZON_SECONDS)
+    if hours is None:
+        return None
+    temperatures = [period['temperature'] for period in hours]
+    return max(temperatures), min(temperatures)
+
+
+def _precipitation(periods, now):
+    """Return ('NOW' or hour label, peak chance), 'NONE', or None (unknown).
+
+    The first likely hour may be reported from contiguous known hours even if
+    later hours are missing; "none" requires every hour in the horizon.
+    """
+    expected = now - now % 3600
+    end = expected + PRECIPITATION_HORIZON_SECONDS
+    start = None
+    peak = 0
+    for period in periods:
+        if period['endAt'] <= now:
+            continue
+        chance = period['precipitation']
+        if period['startAt'] != expected or period['startAt'] >= end or chance is None:
+            break
+        if chance >= PRECIPITATION_THRESHOLD:
+            if start is None:
+                start = period['startAt']
+            peak = max(peak, chance)
+        elif start is not None:
+            break
+        expected = period['endAt']
+    if start is not None:
+        return ('NOW' if start <= now else _hour_label(start)), peak
+    return 'NONE' if expected >= end else None
+
+
+def _home_frame(snapshot, now, blink_on):
     pixels = bytearray(WIDTH * HEIGHT)
+    _header(pixels, _local_date(now), DIM, now, blink_on)
     weather = snapshot['weather']
-    columns = _weather_windows(weather['periods'], now)
-    unavailable = (weather['state'] == 'unavailable'
-                   or now >= weather['expiresAt']
-                   or all(temperature is None and rain is None
-                          for _, _, temperature, rain in columns))
-    if unavailable:
-        _centered_small(pixels, 'NO WEATHER', 0, WIDTH, 14, RED)
+    periods = weather['periods']
+    current = None
+    for period in periods:
+        if period['startAt'] <= now < period['endAt']:
+            current = period
+    temperature_range = _temperature_range(periods, now)
+    precipitation = _precipitation(periods, now)
+    if (weather['state'] == 'unavailable' or now >= weather['expiresAt']
+            or (current is None and temperature_range is None and precipitation is None)):
+        _centered_small(pixels, 'NO WEATHER', 0, WIDTH, 17, RED)
         return pixels
 
     stale = weather['state'] == 'stale' or now >= weather['checkedAt'] + 3600
     status_width = WIDTH if stale else WIDTH // 2 if weather['state'] == 'partial' else 0
     pixels[:status_width] = bytes([AMBER]) * status_width
 
-    for index, (label, hour, temperature, precipitation) in enumerate(columns):
-        left = index * 22
-        width = 20 if index == 2 else 21
-        icon, icon_color = _icon_for(precipitation, hour)
-        _weather_icon(pixels, icon, left + (width - 5) // 2, 1, icon_color)
-        _centered_small(pixels, label, left, width, 7, WHITE)
-
-        color = TEXT_GRAY if temperature is None else _heat_color(temperature)
-        text = '-' if temperature is None else '%dF' % temperature
-        _centered_small(pixels, text, left, width, 16, color)
-
-        chance = '-' if precipitation is None else '%d%%' % precipitation
-        chance_color = RAIN if precipitation is not None and precipitation >= 40 else TEXT_GRAY
-        _centered_small(pixels, chance, left, width, 26, chance_color)
+    # Three tiers: the temperature now, the next 24 hours' range, one sentence.
+    text = '--' if current is None else '%d' % current['temperature']
+    _draw_text(pixels, text, 3, 10, WHITE)
+    _small(pixels, 'F', 3 + len(text) * 6, 10, WHITE)
+    if temperature_range is not None:
+        _right_small(pixels, 'HI %d' % temperature_range[0], 63, 9, DIM)
+        _right_small(pixels, 'LO %d' % temperature_range[1], 63, 16, DIM)
+    if precipitation == 'NONE':
+        _small(pixels, 'NO PRECIP', 3, 25, DIM)
+    elif precipitation is not None:
+        _small(pixels, 'PRECIP ' + precipitation[0], 3, 25, RAIN)
+        _right_small(pixels, '%d%%' % precipitation[1], 63, 25, RAIN)
     return pixels
 
 
-def _service_frame(snapshot, service_index, now):
+def _service_frame(snapshot, service_index, now, blink_on):
     pixels = bytearray(WIDTH * HEIGHT)
     key, label, header_color = DISPLAY_SERVICES[service_index]
     service = snapshot['services'][key]
@@ -432,8 +464,7 @@ def _service_frame(snapshot, service_index, now):
     if expiry is not None and now >= expiry + OLD_DATA_GRACE_SECONDS:
         return _offline_frame()
 
-    _small(pixels, label, 1, 1, header_color)
-    _small(pixels, 'IN', 56, 1, header_color)
+    _header(pixels, label, header_color, now, blink_on)
     if service['state'] != 'available':
         lines = ('NO DEPARTURES', 'NEXT 90 MIN') if service['state'] == 'empty' else ('NO DATA FOR', 'THIS LINE')
         for y, text in zip((13, 21), lines):
@@ -443,17 +474,27 @@ def _service_frame(snapshot, service_index, now):
     old = expiry is not None and now >= expiry
     departures = [d for d in service['departures'] if d['departureAt'] > now]
     for row, departure in enumerate(departures[:2] if old else departures):
-        y = 8 + row * 8
         minutes = (departure['departureAt'] - now) // 60
-        _small(pixels, '%d MIN' % minutes, 3, y, WHITE)
-        text = _local_time(departure['departureAt'])
-        _small(pixels, text, 40, y, WHITE)
         color = AMBER if departure['source'] == 'scheduled' else BLUE
-        for bar_y in range(y, y + 5):
-            pixels[bar_y * WIDTH:bar_y * WIDTH + 2] = bytes([color]) * 2
+        text = _local_time(departure['departureAt'])
+        if row == 0:
+            # Hero: the next departure in the 5x7 font.
+            _bar(pixels, 8, 7, color)
+            if minutes == 0:
+                _draw_text(pixels, 'NOW', 3, 8, WHITE if blink_on else DIM)
+            else:
+                count = '%d' % minutes
+                _draw_text(pixels, count, 3, 8, WHITE)
+                _small(pixels, 'MIN', 3 + len(count) * 6 + 1, 10, DIM)
+            _right_small(pixels, text, 63, 10, WHITE)
+        else:
+            y = 10 + row * 8
+            _bar(pixels, y, 5, color)
+            _right_small(pixels, '%d' % minutes, 9, y, DIM)
+            _small(pixels, 'MIN', 12, y, DIM)
+            _right_small(pixels, text, 63, y, DIM)
     if old:
-        text = 'OLD DATA'
-        _small(pixels, text, (WIDTH - (len(text) * 4 - 1)) // 2, 25, AMBER)
+        _centered_small(pixels, 'OLD DATA', 0, WIDTH, 26, AMBER)
     return pixels
 
 
@@ -474,6 +515,7 @@ class Controller:
         self._poll_elapsed_ms = 0
         self._cycle_elapsed_ms = 0
         self._service_index = 0
+        self._transition_step = None
         self._render_key = None
         self._fetch_pending = False
         self._initial_attempted = False
@@ -513,6 +555,7 @@ class Controller:
         if first:
             self._cycle_elapsed_ms = 0
             self._service_index = 0
+        self._transition_step = None
         self._render_key = None
         now = self._current_seconds()
         self._exhausted = {
@@ -566,14 +609,24 @@ class Controller:
         self._wait_remaining_ms = delay
         self._poll_elapsed_ms = 0
 
+    def _screen(self, index, now, blink_on):
+        if index < len(DISPLAY_SERVICES):
+            return _service_frame(self._snapshot, index, now, blink_on)
+        return _home_frame(self._snapshot, now, blink_on)
+
     def _render(self):
         now = self._current_seconds()
-        render_key = (self._service_index, now)
+        # Second boundaries fall on whole anchored milliseconds.
+        blink_on = self._anchor_elapsed_ms % 1000 < BLINK_ON_MS
+        render_key = (self._service_index, now, blink_on, self._transition_step)
         if render_key != self._render_key:
-            if self._service_index < len(DISPLAY_SERVICES):
-                self._frame = _service_frame(self._snapshot, self._service_index, now)
-            else:
-                self._frame = _weather_frame(self._snapshot, now)
+            frame = self._screen(self._service_index, now, blink_on)
+            if self._transition_step is not None:
+                incoming = self._screen(
+                    (self._service_index + 1) % len(DISPLAY_SCREEN_DURATIONS_MS),
+                    now, blink_on)
+                frame = _slide(frame, incoming, TRANSITION_OFFSETS[self._transition_step])
+            self._frame = frame
             self._render_key = render_key
         newly_exhausted = False
         for key, _label, _color in DISPLAY_SERVICES:
@@ -606,6 +659,10 @@ class Controller:
                 cumulative_duration += duration
                 if self._cycle_elapsed_ms < cumulative_duration:
                     self._service_index = index
+                    remaining = cumulative_duration - self._cycle_elapsed_ms
+                    self._transition_step = (
+                        (TRANSITION_MS - remaining) * len(TRANSITION_OFFSETS) // TRANSITION_MS
+                        if remaining <= TRANSITION_MS else None)
                     break
         if self._wait_remaining_ms is not None:
             self._wait_remaining_ms = max(0, self._wait_remaining_ms - elapsed)
