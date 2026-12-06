@@ -285,9 +285,6 @@ DISPLAY_SERVICES = (
     ('65_inbound', 'BUS 65', BUS_YELLOW),
 )
 DISPLAY_SCREEN_DURATIONS_MS = (8000, 8000, 12000)
-# The last TRANSITION_MS of each screen slides the next screen up, easing out.
-TRANSITION_MS = 300
-TRANSITION_OFFSETS = (12, 22, 28)
 BLINK_ON_MS = 500
 POLL_MS = 30000
 TRANSIENT_BACKOFF_MS = (30000, 60000, 120000, 240000, 300000)
@@ -347,12 +344,6 @@ def _header(pixels, label, color, now, blink_on):
     """Every screen: identity at left, dim wall clock at right."""
     _small(pixels, label, 1, 1, color)
     _right_small(pixels, _clock(now, blink_on), 63, 1, DIM)
-
-
-def _slide(outgoing, incoming, offset):
-    """Scroll the outgoing frame up by offset rows, revealing incoming below."""
-    split = offset * WIDTH
-    return outgoing[split:] + incoming[:split]
 
 
 # Precipitation chance at or above this is worth reporting at all.
@@ -515,7 +506,6 @@ class Controller:
         self._poll_elapsed_ms = 0
         self._cycle_elapsed_ms = 0
         self._service_index = 0
-        self._transition_step = None
         self._render_key = None
         self._fetch_pending = False
         self._initial_attempted = False
@@ -555,7 +545,6 @@ class Controller:
         if first:
             self._cycle_elapsed_ms = 0
             self._service_index = 0
-        self._transition_step = None
         self._render_key = None
         now = self._current_seconds()
         self._exhausted = {
@@ -618,15 +607,9 @@ class Controller:
         now = self._current_seconds()
         # Second boundaries fall on whole anchored milliseconds.
         blink_on = self._anchor_elapsed_ms % 1000 < BLINK_ON_MS
-        render_key = (self._service_index, now, blink_on, self._transition_step)
+        render_key = (self._service_index, now, blink_on)
         if render_key != self._render_key:
-            frame = self._screen(self._service_index, now, blink_on)
-            if self._transition_step is not None:
-                incoming = self._screen(
-                    (self._service_index + 1) % len(DISPLAY_SCREEN_DURATIONS_MS),
-                    now, blink_on)
-                frame = _slide(frame, incoming, TRANSITION_OFFSETS[self._transition_step])
-            self._frame = frame
+            self._frame = self._screen(self._service_index, now, blink_on)
             self._render_key = render_key
         newly_exhausted = False
         for key, _label, _color in DISPLAY_SERVICES:
@@ -659,10 +642,6 @@ class Controller:
                 cumulative_duration += duration
                 if self._cycle_elapsed_ms < cumulative_duration:
                     self._service_index = index
-                    remaining = cumulative_duration - self._cycle_elapsed_ms
-                    self._transition_step = (
-                        (TRANSITION_MS - remaining) * len(TRANSITION_OFFSETS) // TRANSITION_MS
-                        if remaining <= TRANSITION_MS else None)
                     break
         if self._wait_remaining_ms is not None:
             self._wait_remaining_ms = max(0, self._wait_remaining_ms - elapsed)

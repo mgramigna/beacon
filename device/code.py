@@ -51,8 +51,8 @@ def make_display():
 def copy_frame(bitmap, frame, shown=None):
     """Copy a complete row-major controller frame to the RGB matrix bitmap.
 
-    Only pixels that differ from the shown frame are written, so colon blinks
-    and transition steps touch a fraction of the panel.
+    Only pixels that differ from the shown frame are written, so small updates
+    such as colon blinks touch only a fraction of the panel.
     """
     for index, color in enumerate(frame):
         if shown is None or shown[index] != color:

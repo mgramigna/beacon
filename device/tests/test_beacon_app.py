@@ -475,18 +475,10 @@ class ProductionTest(unittest.TestCase):
         value = snapshot()
         controller = Controller()
         green, _ = controller.step(0, response(value))
-        # Each screen's final TRANSITION_MS is the slide into the next one.
-        before_bus, _ = controller.step(7699)
         bus, _ = controller.step(8000)
-        before_weather, _ = controller.step(15699)
         weather, _ = controller.step(16000)
-        still_weather, _ = controller.step(27400)
-        before_green, _ = controller.step(27699)
         green_again, _ = controller.step(28000)
-        self.assertEqual(label(before_bus), label(green))
-        self.assertEqual(label(before_weather), label(bus))
-        self.assertEqual(still_weather, weather)
-        self.assertEqual(label(before_green), label(weather))
+        self.assertEqual(len({bytes(label(frame)) for frame in (green, bus, weather)}), 3)
         self.assertEqual(label(green_again), label(green))
 
         # A synchronous request can block across several whole cycles. The
@@ -642,22 +634,19 @@ class ProductionTest(unittest.TestCase):
         self.assertNotIn(3, frame[18 * WIDTH:])
         self.assertEqual(len(frame), WIDTH * HEIGHT)
 
-    def test_screen_change_slides_next_screen_up_with_ease_out(self):
-        value = snapshot()
-        for key in ('green_b_inbound', '65_inbound'):
-            for departure in value['services'][key]['departures']:
-                departure['departureAt'] += 600  # keep countdowns steady
+    def test_screen_changes_cut_directly_to_the_next_screen(self):
         controller = Controller()
-        controller.step(0, response(value))
-        # All samples share the colon-off half second and the same minute.
-        green, _ = controller.step(7600)
-        steps = [controller.step(instant)[0] for instant in (7700, 7800, 7900)]
-        bus, _ = controller.step(8600)
-        self.assertNotEqual(label(green), label(bus))
-        for frame, offset in zip(steps, (12, 22, 28)):
-            split = offset * WIDTH
-            self.assertEqual(frame[:-split], green[split:])
-            self.assertEqual(frame[-split:], bus[:split])
+        controller.step(0, response(snapshot()))
+        for boundary in (8000, 16000, 28000):
+            with self.subTest(boundary=boundary):
+                # Each set of samples stays within one anchored half second,
+                # so neither the clock nor the countdown changes within it.
+                outgoing, _ = controller.step(boundary - 301)
+                for offset in (300, 200, 100, 1):
+                    self.assertEqual(controller.step(boundary - offset)[0], outgoing)
+                incoming, _ = controller.step(boundary)
+                self.assertNotEqual(label(incoming), label(outgoing))
+                self.assertEqual(controller.step(boundary + 1)[0], incoming)
 
     def test_header_colon_and_due_departure_blink_on_anchored_half_seconds(self):
         value = snapshot()
