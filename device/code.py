@@ -48,10 +48,15 @@ def make_display():
     return bitmap
 
 
-def copy_frame(bitmap, frame):
-    """Copy a complete row-major controller frame to the RGB matrix bitmap."""
+def copy_frame(bitmap, frame, shown=None):
+    """Copy a complete row-major controller frame to the RGB matrix bitmap.
+
+    Only pixels that differ from the shown frame are written, so colon blinks
+    and transition steps touch a fraction of the panel.
+    """
     for index, color in enumerate(frame):
-        bitmap[index % WIDTH, index // WIDTH] = color
+        if shown is None or shown[index] != color:
+            bitmap[index % WIDTH, index // WIDTH] = color
 
 
 def main():
@@ -105,7 +110,7 @@ def main():
             except Exception:
                 pass
         if frame is not shown_frame:
-            copy_frame(bitmap, frame)
+            copy_frame(bitmap, frame, shown_frame)
             shown_frame = frame
         time.sleep(0.1)
 
