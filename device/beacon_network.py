@@ -10,7 +10,7 @@ import wifi
 
 from beacon_app import validate_headers
 
-URL = "https://beacon-api-psi.vercel.app/v1/snapshot"
+URL = "https://beacon-api.matthewgramigna.workers.dev/v1/snapshot"
 
 
 def _dispose_dedicated_pool(pool):
@@ -44,7 +44,7 @@ def fetch():
             wifi.radio.connect(ssid, password)
         stage = "tls"
         context = ssl.create_default_context()
-        with open("/certs/gts-root-r1.pem", "r") as root_file:
+        with open("/certs/gts-roots.pem", "r") as root_file:
             context.load_verify_locations(cadata=root_file.read())
         stage = "pool"
         # A fresh dedicated pool prevents reuse even when previous cleanup failed.

@@ -10,7 +10,7 @@ OWNED=(
   beacon_network.py
   beacon_diagnostics.py
   code.py
-  certs/gts-root-r1.pem
+  certs/gts-roots.pem
   lib/BUNDLE.txt
   lib/adafruit_connection_manager.mpy
   lib/adafruit_requests.mpy

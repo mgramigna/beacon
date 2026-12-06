@@ -1,4 +1,8 @@
-# GTS Root R1 trust anchor
+# Beacon TLS trust anchors
+
+The deployed `gts-roots.pem` contains GTS Root R1 and GTS Root R4. The Cloudflare Workers endpoint validated on the host with R4 alone, but not R1 alone. R4 came from <https://pki.goog/repo/certs/gtsr4.pem> and was verified against the host CA store. SHA-256 fingerprint: `34:9D:FA:40:58:C5:E2:63:12:3B:39:8A:E7:95:57:3C:4E:13:13:C8:3F:E6:8F:93:55:6C:D5:E8:03:1B:3C:7D`.
+
+## Original R1 validation
 
 Beacon's pinned MatrixPortal S3 / CircuitPython 10.3.0 build did not validate the deployed Vercel certificate chain with `ssl.create_default_context()` alone. The same board validated the chain when this official Google Trust Services root was loaded with `SSLContext.load_verify_locations(cadata=...)`.
 

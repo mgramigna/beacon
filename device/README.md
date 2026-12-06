@@ -16,7 +16,7 @@ Every screen shares one grid: a header with the screen identity at left and a di
 - Adafruit bundle: 10.x release 20260910, pinned in `lib/BUNDLE.txt`
 - Vendored subset: `adafruit_requests` 4.1.17, `adafruit_connection_manager` 3.1.8, and `adafruit_ticks` 1.1.7. File hashes are in `lib/BUNDLE.txt`.
 - Display: 64×32 HUB75, `bit_depth=2`, using the MatrixPortal `MTX_*` pins listed in `code.py`
-- Production CA: official GTS Root R1 at `certs/gts-root-r1.pem`; provenance, fingerprint, validation, and renewal policy are in `certs/GTS_ROOT_R1.md`
+- Production CA: official GTS Roots R1 and R4 at `certs/gts-roots.pem`; provenance, fingerprint, validation, and renewal policy are in `certs/GTS_ROOT_R1.md`
 
 Re-download the UF2 and bundle only from their recorded official sources and verify the SHA-256 hashes before use.
 
@@ -89,7 +89,7 @@ The completed issue #36 `network-probe.py` and `production-probe.py` experiments
 
 ## Network boundary
 
-Requests use the fixed production snapshot URL, no redirects, identity encoding, connection close, and the proven two-second per-operation timeout (not a two-second whole-fetch deadline). TLS uses the default verified context plus the pinned GTS Root R1 anchor; trust-chain and hostname verification remain enabled. Each fetch constructs a fresh dedicated socket pool, including after a prior cleanup failure. Responses and socket cleanup are attempted on every path. A narrowly scoped compatibility adapter uses public socket cleanup, then unconditionally removes that pool's manager registry entry. This private-registry access is tied to pinned Connection Manager 3.1.8: its `release_references=True` path assumes a radio-helper registration that directly constructed pools lack, raising before removing the manager. Real-source host regression tests cover that boundary; library upgrades must recheck the adapter.
+Requests use the fixed production snapshot URL, no redirects, identity encoding, connection close, and the proven two-second per-operation timeout (not a two-second whole-fetch deadline). TLS uses the default verified context plus the GTS R1/R4 trust bundle; trust-chain and hostname verification remain enabled. Each fetch constructs a fresh dedicated socket pool, including after a prior cleanup failure. Responses and socket cleanup are attempted on every path. A narrowly scoped compatibility adapter uses public socket cleanup, then unconditionally removes that pool's manager registry entry. This private-registry access is tied to pinned Connection Manager 3.1.8: its `release_references=True` path assumes a radio-helper registration that directly constructed pools lack, raising before removing the manager. Real-source host regression tests cover that boundary; library upgrades must recheck the adapter.
 
 Subsequent fetches do not reuse the previous pool, manager, or available socket even when closing fails. Immediate native socket reclamation after failed cleanup is not guaranteed, nor do host tests establish that the physical multi-day allocation failure is resolved.
 

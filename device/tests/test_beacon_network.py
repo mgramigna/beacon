@@ -55,14 +55,14 @@ class NetworkTest(unittest.TestCase):
         })
         self.radio.connect.assert_called_once_with('test-network', 'private-password')
         self.modules['ssl'].create_default_context.assert_called_once_with()
-        self.root_file.assert_called_once_with('/certs/gts-root-r1.pem', 'r')
+        self.root_file.assert_called_once_with('/certs/gts-roots.pem', 'r')
         self.context.load_verify_locations.assert_called_once_with(cadata='test trust anchor')
         self.modules['socketpool'].SocketPool.assert_called_once_with(self.radio)
         self.modules['adafruit_connection_manager'].get_radio_socketpool.assert_not_called()
         self.modules['adafruit_connection_manager'].get_connection_manager.assert_not_called()
         self.modules['adafruit_requests'].Session.assert_called_once_with(self.pool, self.context)
         self.session.get.assert_called_once_with(
-            'https://beacon-api-psi.vercel.app/v1/snapshot', timeout=2,
+            'https://beacon-api.matthewgramigna.workers.dev/v1/snapshot', timeout=2,
             allow_redirects=False, stream=True, headers={
                 'Authorization': 'Bearer ' + self.settings['BEACON_PRODUCTION_DEVICE_KEY'],
                 'Accept': 'application/json', 'Accept-Encoding': 'identity',
@@ -168,7 +168,7 @@ class NetworkTest(unittest.TestCase):
         self.assert_cleaned_up()
 
     def test_redirect_reported_without_following_or_reading_body(self):
-        for location in ('https://untrusted.invalid/', 'http://beacon-api-psi.vercel.app/'):
+        for location in ('https://untrusted.invalid/', 'http://beacon-api.matthewgramigna.workers.dev/'):
             with self.subTest(location=location):
                 self.response.reset_mock()
                 self.session.get.reset_mock()
