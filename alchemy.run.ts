@@ -7,12 +7,13 @@ export default Alchemy.Stack(
   "beacon",
   {
     providers: Cloudflare.providers(),
-    // Local dev keeps state on disk; deployed stages share the account's Cloudflare state store.
     state: Layer.unwrap(
       Effect.gen(function* () {
         const { dev } = yield* Alchemy.AlchemyContext;
 
-        return dev ? Alchemy.localState() : Cloudflare.state();
+        return dev
+          ? Alchemy.localState()
+          : Cloudflare.state({ workerName: "alchemy-state-store-beacon" });
       }),
     ),
   },
