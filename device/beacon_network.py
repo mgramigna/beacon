@@ -54,7 +54,7 @@ def fetch():
         stage = "request"
         response = session.get(
             URL,
-            timeout=2,
+            timeout=8,
             allow_redirects=False,
             stream=True,
             headers={

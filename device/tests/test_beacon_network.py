@@ -62,7 +62,7 @@ class NetworkTest(unittest.TestCase):
         self.modules['adafruit_connection_manager'].get_connection_manager.assert_not_called()
         self.modules['adafruit_requests'].Session.assert_called_once_with(self.pool, self.context)
         self.session.get.assert_called_once_with(
-            'https://beacon-api.matthewgramigna.workers.dev/v1/snapshot', timeout=2,
+            'https://beacon-api.matthewgramigna.workers.dev/v1/snapshot', timeout=8,
             allow_redirects=False, stream=True, headers={
                 'Authorization': 'Bearer ' + self.settings['BEACON_PRODUCTION_DEVICE_KEY'],
                 'Accept': 'application/json', 'Accept-Encoding': 'identity',
