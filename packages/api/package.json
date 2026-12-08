@@ -1,6 +1,7 @@
 {
   "name": "@beacon/api",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "dependencies": {
     "effect": "catalog:"

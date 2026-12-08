@@ -90,7 +90,8 @@ class RegistryRetentionTest(unittest.TestCase):
         self.network = load('network_retention_under_test', DEVICE_DIR / 'beacon_network.py')
         settings = {'CIRCUITPY_WIFI_SSID': 'test-network',
                     'CIRCUITPY_WIFI_PASSWORD': 'test-password',
-                    'BEACON_PRODUCTION_DEVICE_KEY': 'ab' * 32}
+                    'BEACON_PRODUCTION_DEVICE_KEY': 'ab' * 32,
+                    'BEACON_PRODUCTION_URL': 'https://beacon-api.example.test/v1/snapshot'}
         self.enterContext(patch.object(self.network.os, 'getenv', side_effect=settings.get))
         self.enterContext(patch('builtins.open', mock_open(read_data='test trust anchor')))
 

@@ -22,7 +22,7 @@ Re-download the UF2 and bundle only from their recorded official sources and ver
 
 ## Local settings
 
-`settings.toml.example` is a value-free key list. Copy it to `device/settings.toml`, uncomment each key, and enter quoted values. The completed file is ignored by Git and is copied only when the board has no `settings.toml`; deployment never replaces existing device settings. Boot reads settings but never prints their values; checks do not read local settings. The device key must be 64 hexadecimal characters. Wi-Fi must use the board-supported 2.4 GHz network.
+`settings.toml.example` is a value-free key list. Copy it to `device/settings.toml`, uncomment each key, and enter quoted values. The completed file is ignored by Git and is copied only when the board has no `settings.toml`; deployment never replaces existing device settings. Boot reads settings but never prints their values; checks do not read local settings. The device key must be 64 hexadecimal characters. `BEACON_PRODUCTION_URL` must be the full `https://` snapshot endpoint (for example `https://beacon-api.<account-subdomain>.workers.dev/v1/snapshot`). Wi-Fi must use the board-supported 2.4 GHz network.
 
 ## Check
 
@@ -91,7 +91,7 @@ The completed issue #36 `network-probe.py` and `production-probe.py` experiments
 
 ## Network boundary
 
-Requests use the fixed production snapshot URL, no redirects, identity encoding, connection close, and an eight-second per-operation socket timeout (not a whole-fetch deadline). TLS uses the default verified context plus the GTS R1/R4 trust bundle; trust-chain and hostname verification remain enabled. Each fetch constructs a fresh dedicated socket pool, including after a prior cleanup failure. Responses and socket cleanup are attempted on every path. A narrowly scoped compatibility adapter uses public socket cleanup, then unconditionally removes that pool's manager registry entry. This private-registry access is tied to pinned Connection Manager 3.1.8: its `release_references=True` path assumes a radio-helper registration that directly constructed pools lack, raising before removing the manager. Real-source host regression tests cover that boundary; library upgrades must recheck the adapter.
+Requests use the configured HTTPS snapshot URL from `settings.toml` (`BEACON_PRODUCTION_URL`), no redirects, identity encoding, connection close, and an eight-second per-operation socket timeout (not a whole-fetch deadline). TLS uses the default verified context plus the GTS R1/R4 trust bundle; trust-chain and hostname verification remain enabled. Each fetch constructs a fresh dedicated socket pool, including after a prior cleanup failure. Responses and socket cleanup are attempted on every path. A narrowly scoped compatibility adapter uses public socket cleanup, then unconditionally removes that pool's manager registry entry. This private-registry access is tied to pinned Connection Manager 3.1.8: its `release_references=True` path assumes a radio-helper registration that directly constructed pools lack, raising before removing the manager. Real-source host regression tests cover that boundary; library upgrades must recheck the adapter.
 
 Subsequent fetches do not reuse the previous pool, manager, or available socket even when closing fails. Immediate native socket reclamation after failed cleanup is not guaranteed, nor do host tests establish that the physical multi-day allocation failure is resolved.
 

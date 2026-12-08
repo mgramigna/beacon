@@ -111,6 +111,8 @@ One-time setup: connect Alchemy to Cloudflare with `bunx alchemy profile edit --
 
 Deployed stages other than `prod` are rejected. Create the ignored root `.env.prod` with restrictive permissions, holding the production `DEVICE_KEY`, `BEACON_MODE=live` and the live settings above. Keep it separate from the nonproduction `packages/api/.env`.
 
+Production can also be deployed from `main` via the manual [`Deploy production`](../../.github/workflows/deploy.yml) GitHub Actions workflow (`workflow_dispatch`). It requires a passing [`Verify`](../../.github/workflows/verify.yml) run on the same `main` commit and reads `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DEVICE_KEY`, `MBTA_API_KEY`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, and `NWS_USER_AGENT` from the GitHub `production` environment secrets (with `BEACON_MODE=live`).
+
 ## Testing
 
 Use `HttpApiTest.groups(SnapshotApi, ["snapshot"])` with real handlers, auth and composed pipeline layers for deterministic Effect-native tests; supply configuration via `ConfigProvider.layer(ConfigProvider.fromUnknown({ DEVICE_KEY: syntheticKey }))`. Do not forward a test clock into a separate Web runtime. `test/acceptance.test.ts` exercises cross-feature behavior through the authenticated boundary over the fixture transport; `test/composition.test.ts` covers mode defaults and fail-closed `DEVICE_KEY`/`MBTA_API_KEY` configuration. All suites run offline with synthetic credentials and TestClock time; no automated test contacts MBTA.

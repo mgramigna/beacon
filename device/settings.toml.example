@@ -1,6 +1,10 @@
 # Copy this file to device/settings.toml, uncomment the keys, and add quoted
 # values locally. Never commit or share the completed file.
 #
+# BEACON_PRODUCTION_URL is the full HTTPS snapshot endpoint, e.g.
+# https://beacon-api.<account-subdomain>.workers.dev/v1/snapshot
+#
 # CIRCUITPY_WIFI_SSID =
 # CIRCUITPY_WIFI_PASSWORD =
 # BEACON_PRODUCTION_DEVICE_KEY =
+# BEACON_PRODUCTION_URL =

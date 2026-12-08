@@ -1,4 +1,4 @@
-"""CircuitPython transport: fixed origin, verified TLS, bounded response lifetime."""
+"""CircuitPython transport: configured HTTPS origin, verified TLS, bounded response lifetime."""
 
 import os
 
@@ -10,7 +10,39 @@ import wifi
 
 from beacon_app import validate_headers
 
-URL = "https://beacon-api.matthewgramigna.workers.dev/v1/snapshot"
+_HOST_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-."
+
+
+def _valid_url(url):
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    for ch in url:
+        code = ord(ch)
+        if code < 0x21 or code > 0x7E or ch in "@?#\\":
+            return False
+    rest = url[8:]
+    slash = rest.find("/")
+    if slash <= 0:
+        return False
+    authority = rest[:slash]
+    path = rest[slash:]
+    if len(path) < 2 or "//" in path:
+        return False
+    if ":" in authority:
+        host, port_text = authority.split(":", 1)
+        if not port_text or not port_text.isdigit():
+            return False
+        port = int(port_text)
+        if port < 1 or port > 65535:
+            return False
+    else:
+        host = authority
+    if not host or host[0] in ".-" or host[-1] in ".-" or ".." in host:
+        return False
+    for ch in host:
+        if ch not in _HOST_CHARS:
+            return False
+    return True
 
 
 def _dispose_dedicated_pool(pool):
@@ -34,10 +66,12 @@ def fetch():
         ssid = os.getenv("CIRCUITPY_WIFI_SSID")
         password = os.getenv("CIRCUITPY_WIFI_PASSWORD")
         key = os.getenv("BEACON_PRODUCTION_DEVICE_KEY")
+        url = os.getenv("BEACON_PRODUCTION_URL")
         if (not isinstance(ssid, str) or not ssid or len(ssid.encode("utf-8")) > 32
                 or not isinstance(password, str) or not password
                 or not isinstance(key, str) or len(key) != 64
-                or any(c not in "0123456789abcdefABCDEF" for c in key)):
+                or any(c not in "0123456789abcdefABCDEF" for c in key)
+                or not _valid_url(url)):
             return {"failure": "configuration", "stage": stage, "error": "none"}
         stage = "wifi"
         if not wifi.radio.connected:
@@ -50,10 +84,10 @@ def fetch():
         # A fresh dedicated pool prevents reuse even when previous cleanup failed.
         pool = socketpool.SocketPool(wifi.radio)
         session = adafruit_requests.Session(pool, context)
-        # No configurable URL or redirect destination can receive the bearer key.
+        # Never follow redirects so the bearer key is sent only to the configured HTTPS URL.
         stage = "request"
         response = session.get(
-            URL,
+            url,
             timeout=8,
             allow_redirects=False,
             stream=True,

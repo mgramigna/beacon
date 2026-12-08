@@ -12,7 +12,7 @@ bash device/probe/make-certs.sh /tmp/beacon-probe-certs 192.0.2.1
 python3 device/probe/server.py --cert-dir /tmp/beacon-probe-certs --only-cert valid
 ```
 
-Use a separately reviewed, owner-operated CircuitPython REPL session for controlled TLS requests; keep the panel disconnected for board-only tests. Trust only the generated `root.pem` in a temporary test context, never replace the production CA or change `beacon_network.URL`. Do not send a production bearer key to this server; no authorization is required. Keep chain and hostname verification enabled. Close responses and release the socket pool after each test. Never copy generated private keys to the board or repository. Delete the disposable certificate directory after testing.
+Use a separately reviewed, owner-operated CircuitPython REPL session for controlled TLS requests; keep the panel disconnected for board-only tests. Trust only the generated `root.pem` in a temporary test context, never replace the production CA or point `BEACON_PRODUCTION_URL` at this server. Do not send a production bearer key to this server; no authorization is required. Keep chain and hostname verification enabled. Close responses and release the socket pool after each test. Never copy generated private keys to the board or repository. Delete the disposable certificate directory after testing.
 
 ## Limits of the retained fault fixtures
 
