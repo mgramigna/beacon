@@ -451,3 +451,141 @@ it.effect("rejects unsafe configuration before making a provider request", () =>
     expect(calls).toBe(0);
   });
 });
+
+const gridUrl = "https://api.weather.gov/gridpoints/BOX/70,76";
+
+const gridPoints = (forecastGridData = gridUrl) => ({
+  properties: { forecastHourly: hourlyUrl, forecastGridData },
+});
+
+const celsius = (fahrenheit: number) => ((fahrenheit - 32) * 5) / 9;
+
+const hourIso = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+const grid = (
+  values: ReadonlyArray<{ readonly validTime: string; readonly value: number | null }>,
+) => ({
+  properties: { apparentTemperature: { uom: "wmoUnit:degC", values } },
+});
+
+const boston = grid([
+  { validTime: `${hourIso(start)}/PT1H`, value: celsius(30) },
+  // A seven-hour interval covers hours 1 through 7, as NWS sends for wind chill.
+  { validTime: `${hourIso(start + 3600)}/PT7H`, value: celsius(21.6) },
+  { validTime: `${hourIso(start + 8 * 3600)}/PT2H`, value: null },
+  { validTime: `${hourIso(start + 10 * 3600)}/P1DT2H`, value: celsius(108) },
+]);
+
+it.effect("merges NWS gridpoint apparent temperature into hourly periods as feelsLike", () => {
+  const urls: Array<string> = [];
+
+  const transport: Transport = (request, url) =>
+    Effect.sync(() => {
+      urls.push(url.href);
+
+      if (url.href === pointUrl) return response(request, gridPoints());
+
+      return response(request, url.href === gridUrl ? boston : forecast());
+    });
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const outcome = (yield* weather.prepare()).select(start);
+
+    expect(outcome.state).toBe("available");
+    expect(urls.toSorted()).toEqual([gridUrl, hourlyUrl, pointUrl].toSorted());
+    expect(outcome.periods.slice(0, 11).map((period) => period.feelsLike)).toEqual([
+      30,
+      22,
+      22,
+      22,
+      22,
+      22,
+      22,
+      22,
+      undefined,
+      undefined,
+      108,
+    ]);
+    expect(outcome.periods[35]?.feelsLike).toBe(108);
+    expect(outcome.periods[36]).not.toHaveProperty("feelsLike");
+  }).pipe(Effect.provide(setup(transport)));
+});
+
+it.effect("keeps the hourly forecast when gridpoint data fails, is malformed, or is unsafe", () =>
+  Effect.gen(function* () {
+    const cases: ReadonlyArray<{
+      readonly points: unknown;
+      readonly grid: (request: Parameters<Transport>[0]) => HttpClientResponse.HttpClientResponse;
+    }> = [
+      {
+        points: gridPoints(),
+        grid: (request) => HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+      },
+      {
+        points: gridPoints(),
+        grid: (request) =>
+          response(request, grid([{ validTime: `${hourIso(start + 1800)}/PT1H`, value: 1 }])),
+      },
+      {
+        points: gridPoints(),
+        grid: (request) =>
+          response(request, grid([{ validTime: `${hourIso(start)}/PT30M`, value: 1 }])),
+      },
+      {
+        points: gridPoints(),
+        grid: (request) => response(request, { properties: { apparentTemperature: null } }),
+      },
+      {
+        points: gridPoints("https://example.com/gridpoints/BOX/70,76"),
+        grid: (request) => response(request, boston),
+      },
+    ];
+
+    for (const testCase of cases) {
+      const urls: Array<string> = [];
+
+      const transport: Transport = (request, url) =>
+        Effect.sync(() => {
+          urls.push(url.href);
+
+          if (url.href === pointUrl) return response(request, testCase.points);
+
+          return url.href === hourlyUrl ? response(request, forecast()) : testCase.grid(request);
+        });
+
+      const outcome = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(start * 1000);
+        const weather = yield* Weather.Service;
+
+        return (yield* weather.prepare()).select(start);
+      }).pipe(Effect.provide(setup(transport)));
+
+      expect(outcome.state).toBe("available");
+      expect(outcome.periods).toHaveLength(48);
+      expect(outcome.periods.some((period) => "feelsLike" in period)).toBe(false);
+      expect(urls).not.toContain("https://example.com/gridpoints/BOX/70,76");
+    }
+  }),
+);
+
+it.effect("abandons a hung gridpoint request inside the acquisition deadline", () => {
+  const transport: Transport = (request, url) => {
+    if (url.href === gridUrl) return Effect.never;
+
+    return Effect.succeed(response(request, url.href === pointUrl ? gridPoints() : forecast()));
+  };
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const fiber = yield* Effect.forkChild(weather.prepare());
+    yield* TestClock.adjust("7 seconds");
+    const outcome = (yield* Fiber.join(fiber)).select(start + 7);
+
+    expect(outcome.state).toBe("available");
+    expect(outcome.checkedAt).toBe(start + 7);
+    expect(outcome.periods[0]).not.toHaveProperty("feelsLike");
+  }).pipe(Effect.provide(setup(transport)));
+});

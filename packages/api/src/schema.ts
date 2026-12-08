@@ -129,6 +129,12 @@ export const WeatherPeriod = Schema.Struct({
     description:
       "Forecast precipitation probability in integer percent; null means unknown, never zero.",
   }),
+  feelsLike: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: -200, maximum: 200 })),
+  ).annotate({
+    description:
+      "NWS forecast apparent temperature (wind chill or heat index) in integer degrees Fahrenheit; absence means unknown.",
+  }),
 })
   .check(
     Schema.makeFilter(

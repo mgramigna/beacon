@@ -388,8 +388,8 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            'd679f90d55ec0ad82067b1ea20e471a7976854648998665f7dc8a5168af69843',
-            'db44fe6e2147d95c87b163a9b2a0bf5b80c9a273453fb7bb406188158e16c931',
+            'fe33c249007feaf94637569fb28c76f8a72701e86f412d699cd35e755783b77a',
+            'bb3a727e676d8ac1705d45df4d042fdd5a9c8ec2c3be9892e4a1fd25e73ad4e0',
             'dbd3b090b0664d29f703da84278912c0dca2c051c70f9bd716d6d66442364850',
             '011855c1b39fa3d2b4f0b395e18fe425908fc7e8d8444504ed4b9b065e1760f7',
             '06b4c277fb311acffd6c328aba47ed59cfc0df327bd987170ffaee2d3d5e947a',
@@ -790,10 +790,17 @@ class ProductionTest(unittest.TestCase):
         for field, invalid in (
                 ('startAt', 1), ('endAt', 1), ('temperature', -201),
                 ('temperature', 201), ('precipitation', -1),
-                ('precipitation', 101), ('extra', 1)):
+                ('precipitation', 101), ('feelsLike', -201), ('feelsLike', 201),
+                ('feelsLike', None), ('feelsLike', 1.5), ('extra', 1)):
             value = copy.deepcopy(base)
             value['weather']['periods'][0][field] = invalid
             self.assert_rejected(response(value))
+        for feels in (-200, 200):
+            value = copy.deepcopy(base)
+            value['weather']['periods'][0]['feelsLike'] = feels
+            controller = Controller()
+            controller.step(0, response(value))
+            self.assertTrue(controller.accepted)
         value = copy.deepcopy(base)
         value['weather']['periods'][1]['startAt'] += 3600
         value['weather']['periods'][1]['endAt'] += 3600
