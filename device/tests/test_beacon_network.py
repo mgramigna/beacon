@@ -15,6 +15,7 @@ class NetworkTest(unittest.TestCase):
             'CIRCUITPY_WIFI_SSID': 'test-network',
             'CIRCUITPY_WIFI_PASSWORD': 'private-password',
             'BEACON_PRODUCTION_DEVICE_KEY': 'ab' * 32,
+            'BEACON_PRODUCTION_URL': 'https://beacon-api.example.test/v1/snapshot',
         }
         self.modules = {name: Mock() for name in (
             'adafruit_requests', 'adafruit_connection_manager',
@@ -62,7 +63,7 @@ class NetworkTest(unittest.TestCase):
         self.modules['adafruit_connection_manager'].get_connection_manager.assert_not_called()
         self.modules['adafruit_requests'].Session.assert_called_once_with(self.pool, self.context)
         self.session.get.assert_called_once_with(
-            'https://beacon-api.matthewgramigna.workers.dev/v1/snapshot', timeout=8,
+            'https://beacon-api.example.test/v1/snapshot', timeout=8,
             allow_redirects=False, stream=True, headers={
                 'Authorization': 'Bearer ' + self.settings['BEACON_PRODUCTION_DEVICE_KEY'],
                 'Accept': 'application/json', 'Accept-Encoding': 'identity',
@@ -82,6 +83,26 @@ class NetworkTest(unittest.TestCase):
             'CIRCUITPY_WIFI_SSID': (None, '', 12, 'x' * 33, 'é' * 17),
             'CIRCUITPY_WIFI_PASSWORD': (None, '', 12),
             'BEACON_PRODUCTION_DEVICE_KEY': (None, '', 12, 'a' * 63, 'a' * 65, 'g' * 64),
+            'BEACON_PRODUCTION_URL': (
+                None,
+                '',
+                12,
+                'http://beacon-api.example.test/v1/snapshot',
+                'https://',
+                'https://beacon-api.example.test',
+                'https://beacon-api.example.test/',
+                'https://beacon-api.example.test//v1/snapshot',
+                'https://user@beacon-api.example.test/v1/snapshot',
+                'https://beacon-api.example.test/v1/snapshot?x=1',
+                'https://beacon-api.example.test/v1/snapshot#frag',
+                'https://beacon-api.example.test/v1/snapshot ',
+                'https://beacon-api.example.test:0/v1/snapshot',
+                'https://beacon-api.example.test:65536/v1/snapshot',
+                'https://beacon-api.example.test:abc/v1/snapshot',
+                'https://.example.test/v1/snapshot',
+                'https://example..test/v1/snapshot',
+                'https://example.test./v1/snapshot',
+            ),
         }
         for name, values in invalid.items():
             for value in values:
@@ -168,7 +189,7 @@ class NetworkTest(unittest.TestCase):
         self.assert_cleaned_up()
 
     def test_redirect_reported_without_following_or_reading_body(self):
-        for location in ('https://untrusted.invalid/', 'http://beacon-api.matthewgramigna.workers.dev/'):
+        for location in ('https://untrusted.invalid/', 'http://beacon-api.example.test/'):
             with self.subTest(location=location):
                 self.response.reset_mock()
                 self.session.get.reset_mock()

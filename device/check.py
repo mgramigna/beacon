@@ -32,6 +32,7 @@ LOCAL_MODULES = {path.stem for path in PRODUCTION_FILES}
 SECRET_FILE_NAMES = {"settings.toml", "secrets.py"}
 SECRET_PATTERNS = (
     re.compile(rb"BEACON_PRODUCTION_DEVICE_KEY\s*=\s*['\"][^'\"\r\n]+"),
+    re.compile(rb"BEACON_PRODUCTION_URL\s*=\s*['\"][^'\"\r\n]+"),
     re.compile(rb"CIRCUITPY_WIFI_PASSWORD\s*=\s*['\"][^'\"\r\n]+"),
 )
 

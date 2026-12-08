@@ -22,7 +22,7 @@ export default Cloudflare.Worker(
   "BeaconApi",
   {
     main: import.meta.url,
-    // Fixed name: firmware hardcodes https://beacon-api.<account-subdomain>.workers.dev.
+    // Stable name so the Worker keeps https://beacon-api.<account-subdomain>.workers.dev across deploys.
     name: "beacon-api",
     dev: { port: 3000, strictPort: true },
   },

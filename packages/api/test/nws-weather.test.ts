@@ -118,7 +118,7 @@ it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", (
 });
 
 it.effect("normalizes discovery coordinates to NWS four-decimal precision", () => {
-  const canonicalPointUrl = "https://api.weather.gov/points/42.3492,-71.1496";
+  const canonicalPointUrl = "https://api.weather.gov/points/42.1234,-71.2346";
   const urls: Array<string> = [];
 
   const transport: Transport = (request, url) =>
@@ -129,8 +129,8 @@ it.effect("normalizes discovery coordinates to NWS four-decimal precision", () =
     });
 
   const layer = Weather.layerWithOptions({
-    latitude: 42.349217,
-    longitude: -71.149564,
+    latitude: 42.123417,
+    longitude: -71.234564,
     userAgent: "Beacon weather test (test@example.com)",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))));
 

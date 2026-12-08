@@ -1,0 +1,72 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require successful verification of this revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh run list --workflow verify.yml --commit "$GITHUB_SHA" --branch main --event push --status success --json databaseId --jq 'length')
+          if [ "$count" -eq 0 ]; then
+            echo 'Wait for Verify to succeed on this main revision, then re-run promotion.' >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Verify
+        run: |
+          bun run fmt:check
+          bun run lint
+          bun run typecheck
+          bun run test
+          python3 device/check.py
+      - name: Plan production
+        run: bun --no-env-file alchemy plan --stage prod
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BEACON_MODE: live
+          DEVICE_KEY: ${{ secrets.DEVICE_KEY }}
+          MBTA_API_KEY: ${{ secrets.MBTA_API_KEY }}
+          WEATHER_LATITUDE: ${{ secrets.WEATHER_LATITUDE }}
+          WEATHER_LONGITUDE: ${{ secrets.WEATHER_LONGITUDE }}
+          NWS_USER_AGENT: ${{ secrets.NWS_USER_AGENT }}
+      - name: Deploy production
+        run: bun --no-env-file alchemy deploy --stage prod --yes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BEACON_MODE: live
+          DEVICE_KEY: ${{ secrets.DEVICE_KEY }}
+          MBTA_API_KEY: ${{ secrets.MBTA_API_KEY }}
+          WEATHER_LATITUDE: ${{ secrets.WEATHER_LATITUDE }}
+          WEATHER_LONGITUDE: ${{ secrets.WEATHER_LONGITUDE }}
+          NWS_USER_AGENT: ${{ secrets.NWS_USER_AGENT }}
+      - name: Record deployed revision
+        run: |
+          printf 'Deployed revision: `%s`\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
