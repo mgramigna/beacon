@@ -5,7 +5,7 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from test_beacon_app import Controller, WIDTH, response, snapshot
-from beacon_app import GLYPHS, SMALL
+from beacon_app import COOL, GLYPHS, HOT, SMALL
 
 EASTERN = ZoneInfo('America/New_York')
 
@@ -119,6 +119,39 @@ class HomeWeatherTest(unittest.TestCase):
         frame = self.render(value)
         self.assert_hero(frame, '22')
         self.assert_range(frame, None, None)
+
+    def assert_feels(self, frame, text, color=None):
+        # Below the hero, left-aligned, clear of the LO column and precipitation.
+        self.assertEqual(region(frame, 3, 17, 38, 7),
+                         [[False] * 38] + text_mask(text, 38) + [[False] * 38], text)
+        if color is not None:
+            self.assertEqual({frame[(18 + y) * WIDTH + 3 + x]
+                              for y in range(5) for x in range(38)} - {0}, {color})
+
+    def with_feels(self, feels):
+        now = instant('2025-01-15T07:30:00')  # current hour temperature is 22
+        value = forecast(now)
+        for period in value['weather']['periods']:
+            if feels is not None:
+                period['feelsLike'] = feels
+        return self.render(value)
+
+    def test_feels_like_shows_below_hero_tinted_by_direction(self):
+        self.assert_feels(self.with_feels(7), '7 FEEL', COOL)
+        self.assert_feels(self.with_feels(-22), '-22 FEEL', COOL)
+        self.assert_feels(self.with_feels(25), '25 FEEL', HOT)
+        self.assert_feels(self.with_feels(19), '19 FEEL', COOL)
+        self.assert_feels(self.with_feels(-99), '-99 FEEL', COOL)
+        self.assert_feels(self.with_feels(120), '120 FEEL', HOT)
+
+    def test_feels_like_is_hidden_when_close_or_unknown(self):
+        # Contract extremes that cannot fit beside the LO column are hidden too.
+        for feels in (None, 20, 22, 24, -100, -200):
+            with self.subTest(feels=feels):
+                frame = self.with_feels(feels)
+                self.assert_feels(frame, '')
+                self.assert_hero(frame, '22')
+                self.assert_range(frame, 38, 16)
 
     def test_precipitation_reports_first_likely_hour_and_its_stretch_peak(self):
         now = instant('2025-01-15T07:30:00')

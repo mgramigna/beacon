@@ -7,10 +7,13 @@ const period = (
   hour: number,
   temperature: number,
   precipitation: number | null,
+  feelsLike?: number,
 ) => {
   const startAt = Math.floor(referenceAt / 3600) * 3600 + hour * 3600;
 
-  return { startAt, endAt: startAt + 3600, temperature, precipitation };
+  const base = { startAt, endAt: startAt + 3600, temperature, precipitation };
+
+  return feelsLike === undefined ? base : { ...base, feelsLike };
 };
 
 const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Weather.Service> =>
@@ -38,6 +41,8 @@ const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Weather.Service> =
                 index,
                 32 + index,
                 state === "partial" && index === 1 ? null : (index % 11) * 10,
+                // Partial weather also omits feels-like; absence means unknown.
+                state === "partial" ? undefined : 25 + index,
               ),
             ),
           };

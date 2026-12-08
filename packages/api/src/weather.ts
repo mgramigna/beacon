@@ -65,7 +65,26 @@ const validIsoInstant = (value: string) => {
 const isoInstant = Schema.String.check(Schema.makeFilter(validIsoInstant));
 
 const PointsResponse = Schema.Struct({
-  properties: Schema.Struct({ forecastHourly: nonEmptyText }),
+  properties: Schema.Struct({
+    forecastHourly: nonEmptyText,
+    forecastGridData: Schema.optionalKey(nonEmptyText),
+  }),
+});
+
+/** Only the raw gridpoint layer Beacon reads: NWS apparent temperature, which
+ * already folds in wind chill and heat index. */
+const GridResponse = Schema.Struct({
+  properties: Schema.Struct({
+    apparentTemperature: Schema.Struct({
+      uom: Schema.Literal("wmoUnit:degC"),
+      values: Schema.Array(
+        Schema.Struct({
+          validTime: Schema.String.check(Schema.isMaxLength(64)),
+          value: Schema.NullOr(Schema.Finite),
+        }),
+      ).check(Schema.isMaxLength(500)),
+    }),
+  }),
 });
 
 const ForecastResponse = Schema.Struct({
@@ -115,6 +134,7 @@ interface Generation {
 interface State {
   readonly generation?: Generation | undefined;
   readonly forecastUrl?: string | undefined;
+  readonly gridUrl?: string | undefined;
   readonly mappingRefreshAt: number;
   readonly forecastRefreshAt: number;
   readonly retryAt: number;
@@ -134,6 +154,13 @@ const retentionSeconds = 6 * 60 * 60;
 const acquisitionDeadlineMillis = 8000;
 
 const maxProviderBytes = 512 * 1024;
+
+/** Raw gridpoint data carries every forecast layer (~300 KB for Boston). */
+const maxGridBytes = 1024 * 1024;
+
+/** Supplemental feels-like data must finish with a margin inside the shared
+ * acquisition deadline, so a slow gridpoint never costs the hourly forecast. */
+const gridDeadlineMillis = acquisitionDeadlineMillis - 1000;
 
 const retrySchedule = Schedule.exponential("250 millis").pipe(Schedule.upTo({ times: 2 }));
 
@@ -167,15 +194,65 @@ const providerMaxAge = (headers: Readonly<Record<string, string>>, now: number) 
   return Number.isFinite(expires) && expires > now ? expires : now;
 };
 
-const parsePeriods = (forecast: typeof ForecastResponse.Type, checkedAt: number): Generation => {
-  const normalized = forecast.properties.periods.map(
-    (item): WeatherPeriod => ({
-      startAt: Date.parse(item.startTime) / 1000,
+const validProviderUrl = (value: string) => {
+  try {
+    const parsed = new URL(value);
+
+    return parsed.protocol === "https:" && parsed.origin === origin;
+  } catch {
+    return false;
+  }
+};
+
+const gridDuration = /^P(?:(\d{1,2})D)?(?:T(?:(\d{1,3})H)?)?$/;
+
+/** Expands NWS gridpoint intervals ("<instant>/PT7H") into whole-UTC-hour
+ * integer Fahrenheit values. Any malformed entry discards the whole layer. */
+const parseApparent = (grid: typeof GridResponse.Type): ReadonlyMap<number, number> | undefined => {
+  const hours = new Map<number, number>();
+
+  for (const { validTime, value } of grid.properties.apparentTemperature.values) {
+    const [instant, duration, extra] = validTime.split("/");
+
+    if (instant === undefined || duration === undefined || extra !== undefined) return undefined;
+    const match = gridDuration.exec(duration);
+
+    if (match === null || !validIsoInstant(instant)) return undefined;
+    const startAt = Date.parse(instant) / 1000;
+    const count = Number(match[1] ?? 0) * 24 + Number(match[2] ?? 0);
+
+    if (!Number.isSafeInteger(startAt) || startAt % 3600 !== 0 || count < 1 || count > 240)
+      return undefined;
+
+    if (value === null) continue;
+    const fahrenheit = Math.round((value * 9) / 5 + 32);
+
+    if (fahrenheit < -200 || fahrenheit > 200) return undefined;
+
+    for (let hour = 0; hour < count; hour++) hours.set(startAt + hour * 3600, fahrenheit);
+  }
+
+  return hours;
+};
+
+const parsePeriods = (
+  forecast: typeof ForecastResponse.Type,
+  checkedAt: number,
+  apparent: ReadonlyMap<number, number> | undefined,
+): Generation => {
+  const normalized = forecast.properties.periods.map((item): WeatherPeriod => {
+    const startAt = Date.parse(item.startTime) / 1000;
+    const feelsLike = apparent?.get(startAt);
+
+    const base = {
+      startAt,
       endAt: Date.parse(item.endTime) / 1000,
       temperature: item.temperature,
       precipitation: item.probabilityOfPrecipitation.value,
-    }),
-  );
+    };
+
+    return feelsLike === undefined ? base : { ...base, feelsLike };
+  });
 
   const valid = normalized.every(
     (item, index) =>
@@ -262,7 +339,10 @@ export const layerWithOptions = (options: Options) =>
         retryAt: -Infinity,
       });
 
-      const requestJson = Effect.fn("Weather.requestJson")(function* (url: string) {
+      const requestJson = Effect.fn("Weather.requestJson")(function* (
+        url: string,
+        maxBytes = maxProviderBytes,
+      ) {
         return yield* Effect.scoped(
           Effect.gen(function* () {
             const bodyScope = yield* Scope.Scope;
@@ -286,7 +366,7 @@ export const layerWithOptions = (options: Options) =>
                     Effect.gen(function* () {
                       bytes += chunk.byteLength;
 
-                      if (bytes > maxProviderBytes) return yield* new AcquisitionFailed();
+                      if (bytes > maxBytes) return yield* new AcquisitionFailed();
                       body += yield* Effect.try({
                         try: () => decoder.decode(chunk, { stream: true }),
                         catch: () => new AcquisitionFailed(),
@@ -321,6 +401,7 @@ export const layerWithOptions = (options: Options) =>
         const startedAt = yield* Clock.currentTimeMillis;
         const startedSeconds = Math.floor(startedAt / 1000);
         let forecastUrl = previous.forecastUrl;
+        let gridUrl = previous.gridUrl;
         let mappingRefreshAt = previous.mappingRefreshAt;
 
         if (forecastUrl === undefined || startedSeconds >= mappingRefreshAt) {
@@ -330,16 +411,15 @@ export const layerWithOptions = (options: Options) =>
             onExcessProperty: "ignore",
           }).pipe(Effect.mapError(() => new AcquisitionFailed()));
 
-          const discoveredUrl = decoded.properties.forecastHourly;
-          forecastUrl = discoveredUrl;
+          forecastUrl = decoded.properties.forecastHourly;
 
-          const parsed = yield* Effect.try({
-            try: () => new URL(discoveredUrl),
-            catch: () => new AcquisitionFailed(),
-          });
-
-          if (parsed.protocol !== "https:" || parsed.origin !== origin)
-            return yield* new AcquisitionFailed();
+          if (!validProviderUrl(forecastUrl)) return yield* new AcquisitionFailed();
+          const discoveredGridUrl = decoded.properties.forecastGridData;
+          // Feels-like is supplemental: an absent or unsafe grid URL disables it only.
+          gridUrl =
+            discoveredGridUrl !== undefined && validProviderUrl(discoveredGridUrl)
+              ? discoveredGridUrl
+              : undefined;
           mappingRefreshAt = Math.max(
             startedSeconds + mappingRefreshSeconds,
             providerMaxAge(points.headers, startedSeconds),
@@ -347,7 +427,29 @@ export const layerWithOptions = (options: Options) =>
         }
 
         if (forecastUrl === undefined) return yield* new AcquisitionFailed();
-        const response = yield* requestJson(forecastUrl).pipe(Effect.retry(retrySchedule));
+        const elapsedMillis = (yield* Clock.currentTimeMillis) - startedAt;
+
+        const apparentEffect =
+          gridUrl === undefined
+            ? Effect.succeed(undefined)
+            : requestJson(gridUrl, maxGridBytes).pipe(
+                Effect.flatMap((grid) =>
+                  Schema.decodeUnknownEffect(GridResponse)(grid.json, {
+                    onExcessProperty: "ignore",
+                  }),
+                ),
+                Effect.map(parseApparent),
+                Effect.timeoutOrElse({
+                  duration: Math.max(0, gridDeadlineMillis - elapsedMillis),
+                  orElse: () => Effect.succeed(undefined),
+                }),
+                Effect.orElseSucceed(() => undefined),
+              );
+
+        const [response, apparent] = yield* Effect.all(
+          [requestJson(forecastUrl).pipe(Effect.retry(retrySchedule)), apparentEffect],
+          { concurrency: "unbounded" },
+        );
 
         const forecast = yield* Schema.decodeUnknownEffect(ForecastResponse)(response.json, {
           onExcessProperty: "ignore",
@@ -356,13 +458,14 @@ export const layerWithOptions = (options: Options) =>
         const checkedAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
 
         const generation = yield* Effect.try({
-          try: () => parsePeriods(forecast, checkedAt),
+          try: () => parsePeriods(forecast, checkedAt, apparent),
           catch: () => new AcquisitionFailed(),
         });
 
         return {
           generation,
           forecastUrl,
+          gridUrl,
           mappingRefreshAt,
           forecastRefreshAt: Math.max(
             checkedAt + nominalRefreshSeconds,

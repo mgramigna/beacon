@@ -183,10 +183,14 @@ def _snapshot(outcome):
         raise ValueError('Expired weather')
     previous_end = None
     for period in periods:
-        _shape(period, ('startAt', 'endAt', 'temperature', 'precipitation'))
+        keys = {'startAt', 'endAt', 'temperature', 'precipitation'}
+        if not isinstance(period, dict) or set(period) not in (keys, keys | {'feelsLike'}):
+            raise ValueError('Invalid shape')
         _integer(period['startAt'])
         _integer(period['endAt'])
         _integer(period['temperature'], -200, 200)
+        if 'feelsLike' in period:
+            _integer(period['feelsLike'], -200, 200)
         precipitation = period['precipitation']
         if precipitation is not None:
             _integer(precipitation, 0, 100)
@@ -350,6 +354,8 @@ def _header(pixels, label, color, now, blink_on):
 PRECIPITATION_THRESHOLD = 30
 PRECIPITATION_HORIZON_SECONDS = 18 * 3600
 RANGE_HORIZON_SECONDS = 24 * 3600
+# Feels-like appears only when it differs from the air temperature this much.
+FEELS_LIKE_THRESHOLD = 3
 
 
 def _hour_label(seconds):
@@ -435,6 +441,13 @@ def _home_frame(snapshot, now, blink_on):
     text = '--' if current is None else '%d' % current['temperature']
     _draw_text(pixels, text, 3, 10, WHITE)
     _small(pixels, 'F', 3 + len(text) * 6, 10, WHITE)
+    feels = None if current is None else current.get('feelsLike')
+    feels_text = None if feels is None else '%d FEEL' % feels
+    # Eight characters always clear the LO column; only absurd values exceed it.
+    if (feels_text is not None and len(feels_text) <= 8
+            and abs(feels - current['temperature']) >= FEELS_LIKE_THRESHOLD):
+        # Tinted by direction: wind chill reads cool, heat index reads hot.
+        _small(pixels, feels_text, 3, 18, COOL if feels < current['temperature'] else HOT)
     if temperature_range is not None:
         _right_small(pixels, 'HI %d' % temperature_range[0], 63, 9, DIM)
         _right_small(pixels, 'LO %d' % temperature_range[1], 63, 16, DIM)
