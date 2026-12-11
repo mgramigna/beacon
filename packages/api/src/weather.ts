@@ -108,6 +108,9 @@ const ForecastResponse = Schema.Struct({
         endTime: isoInstant,
         temperature: Schema.Int.check(Schema.isBetween({ minimum: -200, maximum: 200 })),
         temperatureUnit: Schema.Literal("F"),
+        shortForecast: Schema.optionalKey(Schema.String).pipe(
+          Schema.catchDecoding(() => Effect.succeed(Option.none())),
+        ),
         probabilityOfPrecipitation: Schema.Struct({
           unitCode: Schema.Literal("wmoUnit:percent"),
           value: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
@@ -286,6 +289,16 @@ const parsePeriods = (
     };
 
     const felt = feelsLike === undefined ? base : { ...base, feelsLike };
+
+    const summary = item.shortForecast ?? "";
+    const rain = /\b(?:rain|drizzle)\b/i.test(summary);
+    const snow = /\b(?:snow|flurries)\b/i.test(summary);
+
+    if (rain && snow) return { ...felt, symbol: "mix" };
+
+    if (snow) return { ...felt, symbol: "snow" };
+
+    if (rain) return { ...felt, symbol: "rain" };
 
     return skyCover === undefined ? felt : { ...felt, skyCover };
   });

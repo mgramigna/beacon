@@ -63,6 +63,51 @@ const setup = (transport: Transport) =>
     userAgent: "Beacon weather test (test@example.com)",
   }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(transport))));
 
+it.effect("uses the current hourly forecast wording for precipitation symbols", () => {
+  const summaries = [
+    "Chance Rain Showers",
+    "Snow Likely",
+    "Rain And Snow",
+    "Cloudy",
+    null,
+    "Flurries",
+  ];
+
+  const hourly = forecast();
+
+  const transport: Transport = (request, url) =>
+    Effect.sync(() =>
+      response(
+        request,
+        url.href === pointUrl
+          ? points()
+          : {
+              properties: {
+                ...hourly.properties,
+                periods: hourly.properties.periods.map((period, index) => ({
+                  ...period,
+                  shortForecast: summaries[index],
+                })),
+              },
+            },
+      ),
+    );
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const selected = (yield* weather.prepare()).select(start);
+    expect(selected.periods.slice(0, 6).map((period) => period.symbol)).toEqual([
+      "rain",
+      "snow",
+      "mix",
+      undefined,
+      undefined,
+      "snow",
+    ]);
+  }).pipe(Effect.provide(setup(transport)));
+});
+
 it.effect("discovers, normalizes, caches, and coalesces NWS hourly forecasts", () => {
   const requests: Array<{
     readonly url: string;

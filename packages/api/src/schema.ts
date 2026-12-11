@@ -135,6 +135,9 @@ export const WeatherPeriod = Schema.Struct({
     description:
       "NWS forecast apparent temperature (wind chill or heat index) in integer degrees Fahrenheit; absence means unknown.",
   }),
+  symbol: Schema.optionalKey(Schema.Literals(["rain", "snow", "mix"])).annotate({
+    description: "Precipitation named in the hourly forecast. Replaces skyCover for this hour.",
+  }),
   skyCover: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   ).annotate({
@@ -144,7 +147,10 @@ export const WeatherPeriod = Schema.Struct({
 })
   .check(
     Schema.makeFilter(
-      (period) => period.startAt % 3600 === 0 && period.endAt === period.startAt + 3600,
+      (period) =>
+        period.startAt % 3600 === 0 &&
+        period.endAt === period.startAt + 3600 &&
+        (period.symbol === undefined || period.skyCover === undefined),
     ),
   )
   .annotate({ identifier: "WeatherPeriod" });
