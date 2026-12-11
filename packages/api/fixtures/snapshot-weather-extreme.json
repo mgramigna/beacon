@@ -31,8 +31,13 @@
     "checkedAt": 1894708799,
     "sourceUpdatedAt": 1894708799,
     "expiresAt": 1894730400,
+    "daylight": [
+      { "startAt": 1894709460, "endAt": 1894743480 },
+      { "startAt": 1894795860, "endAt": 1894829940 }
+    ],
     "periods": [
       {
+        "skyCover": 55,
         "startAt": 1894708800,
         "endAt": 1894712400,
         "temperature": -200,

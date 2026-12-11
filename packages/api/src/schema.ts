@@ -135,6 +135,12 @@ export const WeatherPeriod = Schema.Struct({
     description:
       "NWS forecast apparent temperature (wind chill or heat index) in integer degrees Fahrenheit; absence means unknown.",
   }),
+  skyCover: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ).annotate({
+    description:
+      "NWS forecast sky cover (opaque cloud fraction) in integer percent; absence means unknown.",
+  }),
 })
   .check(
     Schema.makeFilter(
@@ -144,6 +150,19 @@ export const WeatherPeriod = Schema.Struct({
   .annotate({ identifier: "WeatherPeriod" });
 
 export interface WeatherPeriod extends Schema.Schema.Type<typeof WeatherPeriod> {}
+
+export const DaylightInterval = Schema.Struct({
+  startAt: UnixSeconds.annotateKey({
+    description: "Inclusive instant the sun is up from, in Unix seconds.",
+  }),
+  endAt: UnixSeconds.annotateKey({
+    description: "Exclusive instant the sun is up until, in Unix seconds; after startAt.",
+  }),
+})
+  .check(Schema.makeFilter((interval) => interval.startAt < interval.endAt))
+  .annotate({ identifier: "DaylightInterval" });
+
+export interface DaylightInterval extends Schema.Schema.Type<typeof DaylightInterval> {}
 
 export const WeatherOutcome = Schema.Struct({
   state: Schema.Literals(["available", "stale", "partial", "unavailable"]).annotate({
@@ -173,10 +192,31 @@ export const WeatherOutcome = Schema.Struct({
     description:
       "Zero to 48 consecutive, ascending UTC-hour forecast periods, including the in-progress hour when supplied. Each endAt is after referenceAt; the forecast horizon does not extend the display deadline.",
   }),
+  daylight: Schema.optionalKey(
+    Schema.Array(DaylightInterval).check(Schema.isMaxLength(4)),
+  ).annotate({
+    description:
+      "Ascending, disjoint intervals when the sun is up at the forecast point, clipped to the periods' span. Other instants within that span are night. Absence means unknown; never present without periods.",
+  }),
 })
   .check(
     Schema.makeFilter((weather) => {
       if ((weather.state === "unavailable") !== (weather.periods.length === 0)) return false;
+
+      if (weather.daylight !== undefined) {
+        const spanStart = weather.periods[0]?.startAt;
+        const spanEnd = weather.periods.at(-1)?.endAt;
+
+        if (spanStart === undefined || spanEnd === undefined) return false;
+
+        const contained = weather.daylight.every(
+          (interval, index) =>
+            interval.startAt >= (weather.daylight?.[index - 1]?.endAt ?? spanStart) &&
+            interval.endAt <= spanEnd,
+        );
+
+        if (!contained) return false;
+      }
 
       return weather.periods.every(
         (period, index) => index === 0 || weather.periods[index - 1]?.endAt === period.startAt,

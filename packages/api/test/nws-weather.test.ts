@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { Daylight } from "../src/daylight.ts";
 import { Weather } from "../src/weather.ts";
 
 const start = Date.parse("2030-01-15T12:00:00Z") / 1000;
@@ -462,10 +463,16 @@ const celsius = (fahrenheit: number) => ((fahrenheit - 32) * 5) / 9;
 
 const hourIso = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-const grid = (
-  values: ReadonlyArray<{ readonly validTime: string; readonly value: number | null }>,
-) => ({
-  properties: { apparentTemperature: { uom: "wmoUnit:degC", values } },
+type GridValues = ReadonlyArray<{ readonly validTime: string; readonly value: number | null }>;
+
+const grid = (values: GridValues, skyCover?: GridValues) => ({
+  properties:
+    skyCover === undefined
+      ? { apparentTemperature: { uom: "wmoUnit:degC", values } }
+      : {
+          apparentTemperature: { uom: "wmoUnit:degC", values },
+          skyCover: { uom: "wmoUnit:percent", values: skyCover },
+        },
 });
 
 const boston = grid([
@@ -587,5 +594,112 @@ it.effect("abandons a hung gridpoint request inside the acquisition deadline", (
     expect(outcome.state).toBe("available");
     expect(outcome.checkedAt).toBe(start + 7);
     expect(outcome.periods[0]).not.toHaveProperty("feelsLike");
+    expect(outcome.periods[0]).not.toHaveProperty("skyCover");
   }).pipe(Effect.provide(setup(transport)));
 });
+
+const skyCover = [
+  { validTime: `${hourIso(start)}/PT2H`, value: 0 },
+  { validTime: `${hourIso(start + 2 * 3600)}/PT1H`, value: null },
+  // NWS sky cover is already percent; fractional values round.
+  { validTime: `${hourIso(start + 3 * 3600)}/PT1H`, value: 62.6 },
+  { validTime: `${hourIso(start + 4 * 3600)}/PT1H`, value: 100 },
+];
+
+const gridTransport =
+  (body: ReturnType<typeof grid>): Transport =>
+  (request, url) =>
+    Effect.sync(() => {
+      if (url.href === pointUrl) return response(request, gridPoints());
+
+      return response(request, url.href === gridUrl ? body : forecast());
+    });
+
+const selectAtStart = Effect.gen(function* () {
+  yield* TestClock.setTime(start * 1000);
+  const weather = yield* Weather.Service;
+
+  return (yield* weather.prepare()).select(start);
+});
+
+it.effect("merges NWS gridpoint sky cover into hourly periods as skyCover", () =>
+  Effect.gen(function* () {
+    const outcome = yield* selectAtStart;
+
+    expect(outcome.periods.slice(0, 6).map((period) => period.skyCover)).toEqual([
+      0,
+      0,
+      undefined,
+      63,
+      100,
+      undefined,
+    ]);
+    expect(outcome.periods[0]?.feelsLike).toBe(30);
+  }).pipe(
+    Effect.provide(
+      setup(gridTransport(grid(boston.properties.apparentTemperature.values, skyCover))),
+    ),
+  ),
+);
+
+it.effect("keeps each gridpoint layer independent of the other's failures", () =>
+  Effect.gen(function* () {
+    const cases = [
+      // Malformed apparent temperature keeps sky cover.
+      {
+        body: grid([{ validTime: `${hourIso(start)}/PT30M`, value: 1 }], skyCover),
+        feelsLike: false,
+        sky: true,
+      },
+      // Out-of-range sky cover keeps feels-like.
+      {
+        body: grid(boston.properties.apparentTemperature.values, [
+          { validTime: `${hourIso(start)}/PT1H`, value: 101 },
+        ]),
+        feelsLike: true,
+        sky: false,
+      },
+      // An unrecognized unit is a schema-level failure in just this layer.
+      {
+        body: {
+          properties: { ...boston.properties, skyCover: { uom: "invalid", values: skyCover } },
+        },
+        feelsLike: true,
+        sky: false,
+      },
+      // A missing sky cover layer keeps feels-like.
+      { body: boston, feelsLike: true, sky: false },
+    ] as const;
+
+    for (const testCase of cases) {
+      const outcome = yield* selectAtStart.pipe(
+        Effect.provide(setup(gridTransport(testCase.body))),
+      );
+
+      expect(outcome.state).toBe("available");
+      expect(outcome.periods[0]?.feelsLike !== undefined).toBe(testCase.feelsLike);
+      expect(outcome.periods[0]?.skyCover !== undefined).toBe(testCase.sky);
+    }
+  }),
+);
+
+it.effect("reports sun-up intervals for the configured point across the selected span", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(start * 1000);
+    const weather = yield* Weather.Service;
+    const prepared = yield* weather.prepare();
+    const outcome = prepared.select(start + 1800);
+    const spanStart = outcome.periods[0]?.startAt ?? 0;
+    const spanEnd = outcome.periods.at(-1)?.endAt ?? 0;
+
+    expect(spanEnd - spanStart).toBe(48 * 3600);
+    expect(outcome.daylight).toEqual(Daylight.intervals(42.1, -71.2, spanStart, spanEnd));
+    // 2030-01-15T12:00Z is 7 AM Eastern, before a mid-January sunrise.
+    expect(outcome.daylight).toHaveLength(2);
+    expect(outcome.daylight?.[0]?.startAt).toBeGreaterThan(spanStart);
+
+    const expired = prepared.select(start + 7 * 3600);
+    expect(expired.state).toBe("unavailable");
+    expect(expired).not.toHaveProperty("daylight");
+  }).pipe(Effect.provide(setup(gridTransport(boston)))),
+);

@@ -158,7 +158,7 @@ def _snapshot(outcome):
     if not isinstance(weather, dict):
         raise ValueError('Invalid weather')
     required = {'state', 'provider', 'units', 'checkedAt', 'expiresAt', 'periods'}
-    if set(weather) not in (required, required | {'sourceUpdatedAt'}):
+    if not required <= set(weather) <= required | {'sourceUpdatedAt', 'daylight'}:
         raise ValueError('Invalid weather shape')
     if weather['state'] not in ('available', 'stale', 'partial', 'unavailable'):
         raise ValueError('Invalid weather state')
@@ -184,13 +184,15 @@ def _snapshot(outcome):
     previous_end = None
     for period in periods:
         keys = {'startAt', 'endAt', 'temperature', 'precipitation'}
-        if not isinstance(period, dict) or set(period) not in (keys, keys | {'feelsLike'}):
+        if not isinstance(period, dict) or not keys <= set(period) <= keys | {'feelsLike', 'skyCover'}:
             raise ValueError('Invalid shape')
         _integer(period['startAt'])
         _integer(period['endAt'])
         _integer(period['temperature'], -200, 200)
         if 'feelsLike' in period:
             _integer(period['feelsLike'], -200, 200)
+        if 'skyCover' in period:
+            _integer(period['skyCover'], 0, 100)
         precipitation = period['precipitation']
         if precipitation is not None:
             _integer(precipitation, 0, 100)
@@ -199,6 +201,19 @@ def _snapshot(outcome):
                 or (previous_end is not None and period['startAt'] != previous_end)):
             raise ValueError('Invalid weather period')
         previous_end = period['endAt']
+    if 'daylight' in weather:
+        # Sun-up intervals: ascending, disjoint, and inside the periods' span.
+        daylight = weather['daylight']
+        if not isinstance(daylight, list) or len(daylight) > 4 or not periods:
+            raise ValueError('Invalid daylight')
+        previous_end = periods[0]['startAt']
+        for interval in daylight:
+            _shape(interval, ('startAt', 'endAt'))
+            _integer(interval['startAt'])
+            _integer(interval['endAt'])
+            if not previous_end <= interval['startAt'] < interval['endAt'] <= periods[-1]['endAt']:
+                raise ValueError('Invalid daylight interval')
+            previous_end = interval['endAt']
     return snapshot
 
 
@@ -417,6 +432,35 @@ def _precipitation(periods, now):
     return 'NONE' if expected >= end else None
 
 
+# Seven rows at panel resolution. The partly cloudy shapes put a smaller
+# sun or crescent behind the same cloud so both cues stay visible.
+_SUN = ('...s...', '.s...s.', '..sss..', 's.sss.s', '..sss..', '.s...s.', '...s...')
+_MOON = ('...mmm.', '..mm...', '.mm....', '.mm....', '.mmm...', '..mmmm.', '...mmm.')
+_CLOUD = ('.......', '...cc..', '..cccc.', '.ccccc.', 'ccccccc', '.ccccc.', '.......')
+_PARTLY_DAY = ('....s..', '..s...s', '....ss.', '..ccsss', '.cccc..', 'cccccc.', '.cccc..')
+_PARTLY_NIGHT = ('....mmm', '...mm..', '...m...', '..ccmm.', '.cccc..', 'cccccc.', '.cccc..')
+_SKY_COLORS = {'s': SUN, 'm': COOL, 'c': WHITE}
+
+
+def _draw_sky(pixels, x, cover, daylight, now):
+    if cover is None:
+        return
+    if cover >= 75:
+        icon = _CLOUD
+    elif daylight is None:
+        return
+    else:
+        day = any(span['startAt'] <= now < span['endAt'] for span in daylight)
+        if cover < 25:
+            icon = _SUN if day else _MOON
+        else:
+            icon = _PARTLY_DAY if day else _PARTLY_NIGHT
+    for row, line in enumerate(icon):
+        for column, pixel in enumerate(line):
+            if pixel != '.':
+                pixels[(10 + row) * WIDTH + x + column] = _SKY_COLORS[pixel]
+
+
 def _home_frame(snapshot, now, blink_on):
     pixels = bytearray(WIDTH * HEIGHT)
     _header(pixels, _local_date(now), DIM, now, blink_on)
@@ -441,6 +485,8 @@ def _home_frame(snapshot, now, blink_on):
     text = '--' if current is None else '%d' % current['temperature']
     _draw_text(pixels, text, 3, 10, WHITE)
     _small(pixels, 'F', 3 + len(text) * 6, 10, WHITE)
+    if current is not None:
+        _draw_sky(pixels, min(30, 7 + len(text) * 6), current.get('skyCover'), weather.get('daylight'), now)
     feels = None if current is None else current.get('feelsLike')
     feels_text = None if feels is None else '%d FEEL' % feels
     # Eight characters always clear the LO column; only absurd values exceed it.

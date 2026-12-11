@@ -388,11 +388,11 @@ class ProductionTest(unittest.TestCase):
         names = ('available', 'extreme', 'partial', 'stale',
                  'time-boundary', 'unavailable')
         expected = (
-            'fe33c249007feaf94637569fb28c76f8a72701e86f412d699cd35e755783b77a',
-            'bb3a727e676d8ac1705d45df4d042fdd5a9c8ec2c3be9892e4a1fd25e73ad4e0',
+            'da42f25e6b44bc377b7434418a1e191fb6d2248dcbe0ef92b68d34e0b9f754e2',
+            'bc21111e47832a043a97b626d6622250f53b05cbba51ce8f0a83c449a249c308',
             'dbd3b090b0664d29f703da84278912c0dca2c051c70f9bd716d6d66442364850',
-            '011855c1b39fa3d2b4f0b395e18fe425908fc7e8d8444504ed4b9b065e1760f7',
-            '06b4c277fb311acffd6c328aba47ed59cfc0df327bd987170ffaee2d3d5e947a',
+            'c53a01a5260c3291aa60bcffc106d9a40b4bcb2d6df70897a97a2bedd201a5a3',
+            '9b0b6fbcad4347b91e468777061e84672cfd00c31920ba8324777d8d0f19f180',
             '31b75c3e73b93b61a82622f688a907c1241ed1d5d052b889d463a57d1e7c6d97',
         )
         actual = []
