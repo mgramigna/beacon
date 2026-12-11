@@ -101,6 +101,31 @@ it.effect("strictly rejects malformed weather boundaries, units, values and exce
       { ...valid, periods: [{ ...valid.periods[0], startAt: referenceAt + 1 }] },
       { ...valid, periods: [{ ...valid.periods[0], temperature: 1.5 }] },
       { ...valid, periods: [{ ...valid.periods[0], precipitation: -1 }] },
+      { ...valid, periods: [{ ...valid.periods[0], skyCover: 101 }, ...valid.periods.slice(1)] },
+      { ...valid, periods: [{ ...valid.periods[0], skyCover: 50.5 }, ...valid.periods.slice(1)] },
+      { ...valid, daylight: [{ startAt: referenceAt - 60, endAt: referenceAt + 60 }] },
+      { ...valid, daylight: [{ startAt: referenceAt + 60, endAt: referenceAt + 49 * 3600 }] },
+      { ...valid, daylight: [{ startAt: referenceAt + 60, endAt: referenceAt + 60 }] },
+      {
+        ...valid,
+        daylight: [
+          { startAt: referenceAt + 3600, endAt: referenceAt + 7200 },
+          { startAt: referenceAt + 60, endAt: referenceAt + 120 },
+        ],
+      },
+      {
+        ...valid,
+        daylight: Array.from({ length: 5 }, (_, index) => ({
+          startAt: referenceAt + index * 3600,
+          endAt: referenceAt + index * 3600 + 60,
+        })),
+      },
+      {
+        ...valid,
+        state: "unavailable",
+        periods: [],
+        daylight: [{ startAt: referenceAt, endAt: referenceAt + 60 }],
+      },
       { ...valid, secret: "excess" },
     ])
       expect(

@@ -5,7 +5,7 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from test_beacon_app import Controller, WIDTH, response, snapshot
-from beacon_app import COOL, GLYPHS, HOT, SMALL
+from beacon_app import COOL, GLYPHS, HOT, SMALL, SUN, WHITE
 
 EASTERN = ZoneInfo('America/New_York')
 
@@ -93,6 +93,24 @@ class HomeWeatherTest(unittest.TestCase):
             with self.subTest(clock=clock):
                 self.assert_hero(self.render(forecast(instant('2025-01-15T' + clock))),
                                  '%d' % expected)
+
+    def test_sky_icon_tracks_cloud_cover_and_sunset_between_refreshes(self):
+        now = instant('2025-01-15T16:30:00')
+        for cover, day_colors, night_colors in (
+                (24, {SUN}, {COOL}), (25, {SUN, WHITE}, {COOL, WHITE}),
+                (74, {SUN, WHITE}, {COOL, WHITE}), (75, {WHITE}, {WHITE})):
+            with self.subTest(cover=cover):
+                value = forecast(now)
+                period = value['weather']['periods'][0]
+                period['skyCover'] = cover
+                value['weather']['daylight'] = [dict(startAt=period['startAt'], endAt=now + 2)]
+                controller = Controller()
+                controller.step(0, response(value))
+                for tick, expected in ((16000, day_colors), (17000, day_colors), (18000, night_colors)):
+                    frame = controller.step(tick)[0]
+                    self.assertEqual({frame[y * WIDTH + x] for x in range(19, 26)
+                                      for y in range(10, 17)} - {0}, expected)
+                    self.assert_range(frame, 38, 16)
 
     def test_hour_boundary_advances_retained_frame(self):
         now = instant('2025-01-15T10:00:00')

@@ -1,19 +1,26 @@
 import { Effect, Layer } from "effect";
 import type { WeatherOutcome } from "../schema.ts";
+import { Daylight } from "../daylight.ts";
 import { Weather } from "../weather.ts";
+
+/** Boston, so demo daylight matches the board's Eastern clock. */
+const latitude = 42.3601;
+
+const longitude = -71.0589;
 
 const period = (
   referenceAt: number,
   hour: number,
   temperature: number,
   precipitation: number | null,
-  feelsLike?: number,
+  supplemental: boolean,
 ) => {
   const startAt = Math.floor(referenceAt / 3600) * 3600 + hour * 3600;
 
   const base = { startAt, endAt: startAt + 3600, temperature, precipitation };
 
-  return feelsLike === undefined ? base : { ...base, feelsLike };
+  // Partial weather omits supplemental gridpoint fields; absence means unknown.
+  return supplemental ? { ...base, feelsLike: 25 + hour, skyCover: (hour * 13) % 101 } : base;
 };
 
 const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Weather.Service> =>
@@ -32,18 +39,25 @@ const fixture = (state: WeatherOutcome["state"]): Layer.Layer<Weather.Service> =
           if (state === "unavailable") return { ...common, periods: [] };
           const count = state === "partial" ? 3 : 48;
 
+          const periods = Array.from({ length: count }, (_, index) =>
+            period(
+              referenceAt,
+              index,
+              32 + index,
+              state === "partial" && index === 1 ? null : (index % 11) * 10,
+              state !== "partial",
+            ),
+          );
+
           return {
             ...common,
             sourceUpdatedAt: referenceAt - (state === "stale" ? 7200 : 600),
-            periods: Array.from({ length: count }, (_, index) =>
-              period(
-                referenceAt,
-                index,
-                32 + index,
-                state === "partial" && index === 1 ? null : (index % 11) * 10,
-                // Partial weather also omits feels-like; absence means unknown.
-                state === "partial" ? undefined : 25 + index,
-              ),
+            periods,
+            daylight: Daylight.intervals(
+              latitude,
+              longitude,
+              periods[0]?.startAt ?? referenceAt,
+              periods.at(-1)?.endAt ?? referenceAt,
             ),
           };
         },

@@ -325,6 +325,13 @@ it.effect("maximum permitted combined payload passes the application encoder wit
         endAt: weatherStart + (index + 1) * 3600,
         temperature: -200,
         precipitation: null,
+        feelsLike: -200,
+        skyCover: 100,
+      })),
+      // Four intervals is the contract maximum; minute-aligned like production.
+      daylight: Array.from({ length: 4 }, (_, index) => ({
+        startAt: weatherStart + index * 12 * 3600 + 60,
+        endAt: weatherStart + index * 12 * 3600 + 6 * 3600 - 60,
       })),
     };
 

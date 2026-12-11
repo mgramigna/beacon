@@ -4,6 +4,7 @@ import {
   Context,
   Effect,
   Layer,
+  Option,
   Schedule,
   Schema,
   Scope,
@@ -12,6 +13,7 @@ import {
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { WeatherOutcome, WeatherPeriod } from "./schema.ts";
+import { Daylight } from "./daylight.ts";
 
 /** A request-local weather view. Acquisition finishes before the shared snapshot
  * clock is captured; selection is pure and uses that clock. */
@@ -71,21 +73,31 @@ const PointsResponse = Schema.Struct({
   }),
 });
 
-/** Only the raw gridpoint layer Beacon reads: NWS apparent temperature, which
- * already folds in wind chill and heat index. */
+const GridValues = Schema.Array(
+  Schema.Struct({
+    validTime: Schema.String.check(Schema.isMaxLength(64)),
+    value: Schema.NullOr(Schema.Finite),
+  }),
+).check(Schema.isMaxLength(500));
+
+/** Only the raw gridpoint layers Beacon reads: NWS apparent temperature, which
+ * already folds in wind chill and heat index, and sky cover. Each layer is
+ * independent; a missing or malformed one omits only its own field. */
 const GridResponse = Schema.Struct({
   properties: Schema.Struct({
-    apparentTemperature: Schema.Struct({
-      uom: Schema.Literal("wmoUnit:degC"),
-      values: Schema.Array(
-        Schema.Struct({
-          validTime: Schema.String.check(Schema.isMaxLength(64)),
-          value: Schema.NullOr(Schema.Finite),
-        }),
-      ).check(Schema.isMaxLength(500)),
-    }),
+    apparentTemperature: Schema.optionalKey(
+      Schema.Struct({ uom: Schema.Literal("wmoUnit:degC"), values: GridValues }),
+    ).pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
+    skyCover: Schema.optionalKey(
+      Schema.Struct({ uom: Schema.Literal("wmoUnit:percent"), values: GridValues }),
+    ).pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
   }),
 });
+
+interface GridLayers {
+  readonly apparent?: ReadonlyMap<number, number> | undefined;
+  readonly skyCover?: ReadonlyMap<number, number> | undefined;
+}
 
 const ForecastResponse = Schema.Struct({
   properties: Schema.Struct({
@@ -158,7 +170,7 @@ const maxProviderBytes = 512 * 1024;
 /** Raw gridpoint data carries every forecast layer (~300 KB for Boston). */
 const maxGridBytes = 1024 * 1024;
 
-/** Supplemental feels-like data must finish with a margin inside the shared
+/** Supplemental gridpoint data must finish with a margin inside the shared
  * acquisition deadline, so a slow gridpoint never costs the hourly forecast. */
 const gridDeadlineMillis = acquisitionDeadlineMillis - 1000;
 
@@ -207,11 +219,17 @@ const validProviderUrl = (value: string) => {
 const gridDuration = /^P(?:(\d{1,2})D)?(?:T(?:(\d{1,3})H)?)?$/;
 
 /** Expands NWS gridpoint intervals ("<instant>/PT7H") into whole-UTC-hour
- * integer Fahrenheit values. Any malformed entry discards the whole layer. */
-const parseApparent = (grid: typeof GridResponse.Type): ReadonlyMap<number, number> | undefined => {
+ * integer values converted by `convert`. Any malformed entry, or a converted
+ * value outside [minimum, maximum], discards the whole layer. */
+const expandLayer = (
+  values: typeof GridValues.Type,
+  convert: (value: number) => number,
+  minimum: number,
+  maximum: number,
+): ReadonlyMap<number, number> | undefined => {
   const hours = new Map<number, number>();
 
-  for (const { validTime, value } of grid.properties.apparentTemperature.values) {
+  for (const { validTime, value } of values) {
     const [instant, duration, extra] = validTime.split("/");
 
     if (instant === undefined || duration === undefined || extra !== undefined) return undefined;
@@ -225,24 +243,40 @@ const parseApparent = (grid: typeof GridResponse.Type): ReadonlyMap<number, numb
       return undefined;
 
     if (value === null) continue;
-    const fahrenheit = Math.round((value * 9) / 5 + 32);
+    const converted = Math.round(convert(value));
 
-    if (fahrenheit < -200 || fahrenheit > 200) return undefined;
+    if (converted < minimum || converted > maximum) return undefined;
 
-    for (let hour = 0; hour < count; hour++) hours.set(startAt + hour * 3600, fahrenheit);
+    for (let hour = 0; hour < count; hour++) hours.set(startAt + hour * 3600, converted);
   }
 
   return hours;
 };
 
+const parseGrid = (grid: typeof GridResponse.Type): GridLayers => {
+  const { apparentTemperature, skyCover } = grid.properties;
+
+  return {
+    apparent:
+      apparentTemperature === undefined
+        ? undefined
+        : expandLayer(apparentTemperature.values, (celsius) => (celsius * 9) / 5 + 32, -200, 200),
+    skyCover:
+      skyCover === undefined
+        ? undefined
+        : expandLayer(skyCover.values, (percent) => percent, 0, 100),
+  };
+};
+
 const parsePeriods = (
   forecast: typeof ForecastResponse.Type,
   checkedAt: number,
-  apparent: ReadonlyMap<number, number> | undefined,
+  layers: GridLayers,
 ): Generation => {
   const normalized = forecast.properties.periods.map((item): WeatherPeriod => {
     const startAt = Date.parse(item.startTime) / 1000;
-    const feelsLike = apparent?.get(startAt);
+    const feelsLike = layers.apparent?.get(startAt);
+    const skyCover = layers.skyCover?.get(startAt);
 
     const base = {
       startAt,
@@ -251,7 +285,9 @@ const parsePeriods = (
       precipitation: item.probabilityOfPrecipitation.value,
     };
 
-    return feelsLike === undefined ? base : { ...base, feelsLike };
+    const felt = feelsLike === undefined ? base : { ...base, feelsLike };
+
+    return skyCover === undefined ? felt : { ...felt, skyCover };
   });
 
   const valid = normalized.every(
@@ -276,7 +312,12 @@ const parsePeriods = (
   return { checkedAt, sourceUpdatedAt, periods: normalized };
 };
 
-const select = (generation: Generation | undefined, attemptedAt: number, referenceAt: number) => {
+const select = (
+  generation: Generation | undefined,
+  attemptedAt: number,
+  referenceAt: number,
+  daylight: (startAt: number, endAt: number) => ReadonlyArray<Daylight.Interval>,
+) => {
   if (generation === undefined) {
     return {
       ...common,
@@ -311,6 +352,8 @@ const select = (generation: Generation | undefined, attemptedAt: number, referen
 
   const stale = referenceAt - generation.checkedAt >= staleSeconds;
   const partial = periods.length < 48 || periods.some((item) => item.precipitation === null);
+  const spanStart = periods[0]?.startAt ?? referenceAt;
+  const spanEnd = periods.at(-1)?.endAt ?? referenceAt;
 
   return {
     ...common,
@@ -319,6 +362,7 @@ const select = (generation: Generation | undefined, attemptedAt: number, referen
     checkedAt: generation.checkedAt,
     expiresAt,
     periods,
+    daylight: daylight(spanStart, spanEnd),
   };
 };
 
@@ -415,7 +459,7 @@ export const layerWithOptions = (options: Options) =>
 
           if (!validProviderUrl(forecastUrl)) return yield* new AcquisitionFailed();
           const discoveredGridUrl = decoded.properties.forecastGridData;
-          // Feels-like is supplemental: an absent or unsafe grid URL disables it only.
+          // Supplemental gridpoint layers: an absent or unsafe grid URL disables them only.
           gridUrl =
             discoveredGridUrl !== undefined && validProviderUrl(discoveredGridUrl)
               ? discoveredGridUrl
@@ -429,25 +473,25 @@ export const layerWithOptions = (options: Options) =>
         if (forecastUrl === undefined) return yield* new AcquisitionFailed();
         const elapsedMillis = (yield* Clock.currentTimeMillis) - startedAt;
 
-        const apparentEffect =
+        const gridEffect =
           gridUrl === undefined
-            ? Effect.succeed(undefined)
+            ? Effect.succeed<GridLayers>({})
             : requestJson(gridUrl, maxGridBytes).pipe(
                 Effect.flatMap((grid) =>
                   Schema.decodeUnknownEffect(GridResponse)(grid.json, {
                     onExcessProperty: "ignore",
                   }),
                 ),
-                Effect.map(parseApparent),
+                Effect.map(parseGrid),
                 Effect.timeoutOrElse({
                   duration: Math.max(0, gridDeadlineMillis - elapsedMillis),
-                  orElse: () => Effect.succeed(undefined),
+                  orElse: () => Effect.succeed<GridLayers>({}),
                 }),
-                Effect.orElseSucceed(() => undefined),
+                Effect.orElseSucceed((): GridLayers => ({})),
               );
 
-        const [response, apparent] = yield* Effect.all(
-          [requestJson(forecastUrl).pipe(Effect.retry(retrySchedule)), apparentEffect],
+        const [response, layers] = yield* Effect.all(
+          [requestJson(forecastUrl).pipe(Effect.retry(retrySchedule)), gridEffect],
           { concurrency: "unbounded" },
         );
 
@@ -458,7 +502,7 @@ export const layerWithOptions = (options: Options) =>
         const checkedAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
 
         const generation = yield* Effect.try({
-          try: () => parsePeriods(forecast, checkedAt, apparent),
+          try: () => parsePeriods(forecast, checkedAt, layers),
           catch: () => new AcquisitionFailed(),
         });
 
@@ -501,7 +545,9 @@ export const layerWithOptions = (options: Options) =>
 
         return {
           select: (referenceAt: number): WeatherOutcome =>
-            select(generation, attemptedAt, referenceAt),
+            select(generation, attemptedAt, referenceAt, (startAt, endAt) =>
+              Daylight.intervals(options.latitude, options.longitude, startAt, endAt),
+            ),
         };
       });
 
