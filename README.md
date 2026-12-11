@@ -4,6 +4,18 @@ Beacon is a personal LED-matrix departure and weather display built for an Adafr
 
 > **Scope:** Beacon is a personal project shared as a reference and starting point, not a turnkey multi-city product. Its transit pipeline and display screens are hardcoded to specific Boston MBTA stops (Green Line B and Bus 65) and NWS hourly forecasts for a configured coordinate.
 
+## What it looks like
+
+The board rotates through Green Line B departures (8 s), Bus 65 departures (8 s), and a home screen with the date, temperature, feels-like, and precipitation outlook (12 s).
+
+| Green Line B                                                      | Bus 65                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| ![Green Line B departures](docs/images/screen-green-b.png)        | ![Bus 65 departures](docs/images/screen-bus-65.png)                        |
+| **Home**                                                          | **Home, rain**                                                             |
+| ![Home screen with date and weather](docs/images/screen-home.png) | ![Home screen with rain in the forecast](docs/images/screen-home-rain.png) |
+
+A blue bar marks a live prediction and an amber bar a scheduled departure. These images come from the device's own renderer with sample data, not a camera; regenerate them with `python3 device/screenshots.py`.
+
 ## How it works
 
 Beacon splits work cleanly between a small server API and a constrained CircuitPython client:
