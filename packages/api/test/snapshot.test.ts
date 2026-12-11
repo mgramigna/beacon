@@ -326,7 +326,7 @@ it.effect("maximum permitted combined payload passes the application encoder wit
         temperature: -200,
         precipitation: null,
         feelsLike: -200,
-        skyCover: 100,
+        symbol: "snow" as const,
       })),
       // Four intervals is the contract maximum; minute-aligned like production.
       daylight: Array.from({ length: 4 }, (_, index) => ({

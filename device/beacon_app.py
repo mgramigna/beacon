@@ -184,13 +184,15 @@ def _snapshot(outcome):
     previous_end = None
     for period in periods:
         keys = {'startAt', 'endAt', 'temperature', 'precipitation'}
-        if not isinstance(period, dict) or not keys <= set(period) <= keys | {'feelsLike', 'skyCover'}:
+        if not isinstance(period, dict) or not keys <= set(period) <= keys | {'feelsLike', 'skyCover', 'symbol'}:
             raise ValueError('Invalid shape')
         _integer(period['startAt'])
         _integer(period['endAt'])
         _integer(period['temperature'], -200, 200)
         if 'feelsLike' in period:
             _integer(period['feelsLike'], -200, 200)
+        if 'symbol' in period and (period['symbol'] not in ('rain', 'snow', 'mix') or 'skyCover' in period):
+            raise ValueError('Invalid weather symbol')
         if 'skyCover' in period:
             _integer(period['skyCover'], 0, 100)
         precipitation = period['precipitation']
@@ -439,13 +441,22 @@ _MOON = ('...mmm.', '..mm...', '.mm....', '.mm....', '.mmm...', '..mmmm.', '...m
 _CLOUD = ('.......', '...cc..', '..cccc.', '.ccccc.', 'ccccccc', '.ccccc.', '.......')
 _PARTLY_DAY = ('....s..', '..s...s', '....ss.', '..ccsss', '.cccc..', 'cccccc.', '.cccc..')
 _PARTLY_NIGHT = ('....mmm', '...mm..', '...m...', '..ccmm.', '.cccc..', 'cccccc.', '.cccc..')
-_SKY_COLORS = {'s': SUN, 'm': COOL, 'c': WHITE}
+_PRECIP_ICONS = {
+    'rain': ('..cc...', '.cccc..', 'ccccccc', '.......', '..r..r.', '.r..r..', 'r..r...'),
+    'snow': ('c..c..c', '.c.c.c.', '..ccc..', 'ccccccc', '..ccc..', '.c.c.c.', 'c..c..c'),
+    'mix': ('..cc...', '.cccc..', 'ccccccc', '.......', '..r..c.', '.r..ccc', 'r....c.'),
+}
+_SKY_COLORS = {'s': SUN, 'm': COOL, 'c': WHITE, 'r': RAIN}
 
 
-def _draw_sky(pixels, x, cover, daylight, now):
-    if cover is None:
+def _draw_sky(pixels, x, period, daylight, now):
+    cover = period.get('skyCover')
+    symbol = period.get('symbol')
+    if symbol is not None:
+        icon = _PRECIP_ICONS[symbol]
+    elif cover is None:
         return
-    if cover >= 75:
+    elif cover >= 75:
         icon = _CLOUD
     elif daylight is None:
         return
@@ -486,7 +497,7 @@ def _home_frame(snapshot, now, blink_on):
     _draw_text(pixels, text, 3, 10, WHITE)
     _small(pixels, 'F', 3 + len(text) * 6, 10, WHITE)
     if current is not None:
-        _draw_sky(pixels, min(30, 7 + len(text) * 6), current.get('skyCover'), weather.get('daylight'), now)
+        _draw_sky(pixels, min(30, 7 + len(text) * 6), current, weather.get('daylight'), now)
     feels = None if current is None else current.get('feelsLike')
     feels_text = None if feels is None else '%d FEEL' % feels
     # Eight characters always clear the LO column; only absurd values exceed it.

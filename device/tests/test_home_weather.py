@@ -5,7 +5,7 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from test_beacon_app import Controller, WIDTH, response, snapshot
-from beacon_app import COOL, GLYPHS, HOT, SMALL, SUN, WHITE
+from beacon_app import COOL, GLYPHS, HOT, RAIN, SMALL, SUN, WHITE
 
 EASTERN = ZoneInfo('America/New_York')
 
@@ -111,6 +111,17 @@ class HomeWeatherTest(unittest.TestCase):
                     self.assertEqual({frame[y * WIDTH + x] for x in range(19, 26)
                                       for y in range(10, 17)} - {0}, expected)
                     self.assert_range(frame, 38, 16)
+
+    def test_precipitation_symbols_are_distinct_in_the_temperature_icon_slot(self):
+        masks = []
+        for symbol in ('rain', 'snow', 'mix'):
+            value = forecast(instant('2025-01-15T07:30:00'))
+            value['weather']['periods'][0]['symbol'] = symbol
+            frame = self.render(value)
+            mask = tuple(frame[y * WIDTH + x] for y in range(10, 17) for x in range(19, 26))
+            self.assertEqual(set(mask) - {0}, {WHITE} if symbol == 'snow' else {WHITE, RAIN})
+            masks.append(mask)
+        self.assertEqual(len(set(masks)), 3)
 
     def test_hour_boundary_advances_retained_frame(self):
         now = instant('2025-01-15T10:00:00')
