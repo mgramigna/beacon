@@ -22,7 +22,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          count=$(gh run list --workflow verify.yml --commit "$GITHUB_SHA" --branch main --event push --status success --json databaseId --jq 'length')
+          count=$(gh run list --workflow verify.yml --commit "$GITHUB_SHA" --branch main --event push --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "$count" -eq 0 ]; then
             echo 'Wait for Verify to succeed on this main revision, then re-run promotion.' >&2
             exit 1
